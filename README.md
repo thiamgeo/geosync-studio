@@ -6,14 +6,14 @@
 
 **Publication fluide de projets QGIS vers GeoServer et GeoNode, avec diffusion de cartes WebGIS MapLibre GL JS 24h/24.**
 
-[![Version](https://img.shields.io/badge/version-1.0.0-2563EB?style=flat-square)](https://github.com/thiamsciencess/geosync-studio/releases)
+[![Version](https://img.shields.io/badge/version-1.0.0-2563EB?style=flat-square)](https://github.com/thiamgeo/geosync-studio/releases)
 [![QGIS](https://img.shields.io/badge/QGIS-3.28%20%E2%86%92%204.x-589632?style=flat-square&logo=qgis&logoColor=white)](https://qgis.org/)
-[![Qt](https://img.shields.io/badge/Qt5%20%2F%20Qt6-Compatible-41CD52?style=flat-square)](https://github.com/thiamsciencess/geosync-studio)
+[![Qt](https://img.shields.io/badge/Qt5%20%2F%20Qt6-Compatible-41CD52?style=flat-square)](https://github.com/thiamgeo/geosync-studio)
 [![Langues](https://img.shields.io/badge/i18n-FR%20%7C%20EN-0EA5E9?style=flat-square)](qgis_plugin/geosync_studio/i18n/__init__.py)
-[![CI](https://github.com/thiamsciencess/geosync-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/thiamsciencess/geosync-studio/actions/workflows/ci.yml)
+[![CI](https://github.com/thiamgeo/geosync-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/thiamgeo/geosync-studio/actions/workflows/ci.yml)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg?style=flat-square)](LICENSE)
 
-[Documentation complète](https://thiamsciencess.github.io/geosync-studio/) · [Installation QGIS](#installation-dans-qgis) · [Workflow en 4 étapes](#workflow-en-4-étapes) · [Développement & Tests](#développement-et-tests)
+[Documentation complète](https://thiamgeo.github.io/geosync-studio/) · [Installation QGIS](#installation-dans-qgis) · [Workflow en 4 étapes](#workflow-en-4-étapes) · [Développement & Tests](#développement-et-tests)
 
 </div>
 
@@ -21,8 +21,8 @@
 
 **GeoSync Studio** est une extension QGIS open-source associée à un moteur Python autonome (`geosync_core`). Elle simplifie le passage entre le bureau SIG sous **QGIS** et le web géospatial (**GeoServer**, **GeoNode API v2**, **Cloudflare Pages 24h/24** et **Aperçu Wi-Fi local**).
 
-- **Site de documentation officiel :** https://thiamsciencess.github.io/geosync-studio/
-- **URL du dépôt d'extensions QGIS (recherche directe) :** `https://thiamsciencess.github.io/geosync-studio/plugins.xml`
+- **Site de documentation officiel :** https://thiamgeo.github.io/geosync-studio/
+- **URL du dépôt d'extensions QGIS (recherche directe) :** `https://thiamgeo.github.io/geosync-studio/plugins.xml`
 
 <p align="center">
   <img src="docs/screenshots/qgis_workspace.png" alt="QGIS avec le panneau GeoSync Studio sur un projet du Sénégal" width="100%" />
@@ -63,12 +63,12 @@
 *(Note : tant que l'extension n'est pas encore référencée sur le dépôt officiel QGIS, ajoutez simplement l'adresse suivante une seule fois dans **Extensions -> Paramètres -> Dépôts d'extensions -> Ajouter...** pour que **GeoSync Studio** apparaisse directement dans la barre de recherche QGIS avec mises à jour automatiques :)*
 
 ```text
-https://thiamsciencess.github.io/geosync-studio/plugins.xml
+https://thiamgeo.github.io/geosync-studio/plugins.xml
 ```
 
 ### Méthode alternative : installation manuelle (.zip)
 
-1. Téléchargez `geosync_studio.zip` depuis les [Releases GitHub](https://github.com/thiamsciencess/geosync-studio/releases/latest).
+1. Téléchargez `geosync_studio.zip` depuis les [Releases GitHub](https://github.com/thiamgeo/geosync-studio/releases/latest).
 2. Dans QGIS : **Extensions -> Installer/Gérer les extensions... -> Installer depuis un ZIP**.
 
 ---
@@ -136,7 +136,7 @@ powershell -ExecutionPolicy Bypass -File scripts\deploy_dev.ps1
 
 ## Auteur et Licence
 
-- **Documentation complète :** https://thiamsciencess.github.io/geosync-studio/
+- **Documentation complète :** https://thiamgeo.github.io/geosync-studio/
 - **Historique des versions :** [CHANGELOG.md](CHANGELOG.md)
 - **Contribuer :** [CONTRIBUTING.md](CONTRIBUTING.md)
 - **Auteur :** Cheikh THIAM ([thiam.cheikhh01@gmail.com](mailto:thiam.cheikhh01@gmail.com))

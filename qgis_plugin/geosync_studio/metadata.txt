@@ -11,9 +11,9 @@ changelog=1.0.0 - Phase 4 (Release v1.0.0) : Polissage communauté QGIS, bilingu
   0.3.0 - Phase 3 : Carte WebGIS interactive MapLibre GL JS (légende, popups, recherche, mesures, fonds de carte), mode Publier en ligne 24h/24 vers Cloudflare Pages (sans GeoServer requis), Aperçu local & Wi-Fi avec proxy WMS/WFS sans CORS, synchro SSE temps réel et QR Code SVG intégré.
   0.2.0 - Phase 2 : Symbologie haute fidélité (SLD 1.1, icônes SVG embarquées en ZIP, opacité, étiquettes), bouton Actualiser par diff SHA-256, Sync Auto temps réel (debounce 1,8s), purge GWC et historique/rollback 5 versions.
   0.1.0 - Version initiale (Phase 1) : connexion unifiée GeoServer/PostGIS/GeoPackage, pré-vérification intelligente, publication non destructive et guide étape par étape intégré.
-tracker=https://github.com/thiamsciencess/geosync-studio/issues
-repository=https://github.com/thiamsciencess/geosync-studio
-homepage=https://thiamsciencess.github.io/geosync-studio/
+tracker=https://github.com/thiamgeo/geosync-studio/issues
+repository=https://github.com/thiamgeo/geosync-studio
+homepage=https://thiamgeo.github.io/geosync-studio/
 category=Web
 tags=geoserver,postgis,geopackage,wms,wfs,webgis,sld,publish
 icon=resources/icon.svg

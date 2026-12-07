@@ -84,7 +84,7 @@ class GeoSyncDockWidget(QDockWidget):
     """Main right-docked assistant panel for GeoSync Studio."""
 
     _STEP_KEYS = ["1. Connexion", "2. Couches", "3. Publier", "4. WebGIS"]
-    DOCS_URL = "https://thiamsciencess.github.io/geosync-studio/"
+    DOCS_URL = "https://thiamgeo.github.io/geosync-studio/"
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("GeoSync Studio", parent)

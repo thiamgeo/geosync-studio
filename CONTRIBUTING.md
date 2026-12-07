@@ -4,7 +4,7 @@ Merci de votre intérêt pour **GeoSync Studio** ! Toutes les contributions (rem
 
 ## Signaler un bug ou proposer une idée
 
-Ouvrez une *Issue* sur [GitHub Issues](https://github.com/thiamsciencess/geosync-studio/issues) en précisant si possible :
+Ouvrez une *Issue* sur [GitHub Issues](https://github.com/thiamgeo/geosync-studio/issues) en précisant si possible :
 - votre version de **QGIS** et système d'exploitation (Windows / Linux / macOS) ;
 - le mode utilisé (**GeoPackage auto**, **PostGIS direct**, **Aperçu local Wi-Fi**, **Cloudflare Pages**) ;
 - les étapes exactes pour reproduire le comportement et tout message du journal GeoSync Studio.
@@ -13,7 +13,7 @@ Ouvrez une *Issue* sur [GitHub Issues](https://github.com/thiamsciencess/geosync
 
 1. Clonez le dépôt :
    ```bash
-   git clone https://github.com/thiamsciencess/geosync-studio.git
+   git clone https://github.com/thiamgeo/geosync-studio.git
    cd geosync-studio
    ```
 2. Sous Windows, liez le plugin à votre profil QGIS actif :
