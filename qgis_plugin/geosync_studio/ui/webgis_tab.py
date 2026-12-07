@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import tempfile
 import threading
 import time
 import zipfile
 from pathlib import Path
+
+_logger = logging.getLogger(__name__)
 
 from qgis.PyQt.QtCore import QByteArray, QSettings, QTimer, QUrl, pyqtSignal
 from qgis.PyQt.QtGui import QColor, QDesktopServices, QIntValidator, QPainter, QPixmap
@@ -704,7 +707,7 @@ class WebGISTab(QWidget):
             if lyr.source_type != "raster":
                 sld_xml, sld_ver = qgis_adapter.export_layer_sld(lyr.layer_id)
                 if sld_xml:
-                    sld_digest = hashlib.sha1(f"{sld_ver}:{sld_xml}".encode("utf-8")).hexdigest()[:16]
+                    sld_digest = hashlib.sha256(f"{sld_ver}:{sld_xml}".encode("utf-8")).hexdigest()[:16]
             layer_sigs.append(
                 {
                     "id": lyr.layer_id,
@@ -724,7 +727,7 @@ class WebGISTab(QWidget):
             "layers": layer_sigs,
         }
         raw = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
-        return hashlib.sha1(raw).hexdigest()
+        return hashlib.sha256(raw).hexdigest()
 
     def _collect_target_layers(self):
         self.layers_tab.refresh_layers()
@@ -913,8 +916,8 @@ class WebGISTab(QWidget):
         )
         try:
             layer_cache_path.write_text(json.dumps(new_layer_cache), encoding="utf-8")
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("Unable to persist WebGIS layer cache: %s", exc)
         return built_path
 
     def build_geoserver_bundle(self, target_dir: str | Path) -> Path:
@@ -1291,7 +1294,8 @@ class WebGISTab(QWidget):
                     client.truncate_gwc_layer(ws, pub)
                     self.publish_tab._last_style_hashes[pub] = prep.style_hash
                     updated += 1
-                except Exception:
+                except Exception as exc:
+                    _logger.debug("Skipping fast SLD sync for layer %s: %s", lyr.name, exc)
                     continue
         return updated
 
@@ -1301,8 +1305,8 @@ class WebGISTab(QWidget):
         if structure_changed:
             try:
                 self.layers_tab.refresh_layers()
-            except Exception:
-                pass
+            except Exception as exc:
+                _logger.debug("Unable to refresh layers on structure change: %s", exc)
         else:
             new_fp = self._compute_webgis_fingerprint()
             if (

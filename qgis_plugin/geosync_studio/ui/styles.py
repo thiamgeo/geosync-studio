@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import html
+import logging
 from pathlib import Path
 import sys
+
+_logger = logging.getLogger(__name__)
 
 from qgis.PyQt.QtCore import Qt, QTimer
 from qgis.PyQt.QtGui import QFont, QIcon
@@ -93,12 +96,12 @@ def apply_crisp_ui_font(widget: QWidget) -> None:
     font.setPixelSize(12)
     try:
         font.setStyleStrategy(_qt_enum(QFont, "StyleStrategy", "PreferAntialias"))
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("Font StyleStrategy fallback: %s", exc)
     try:
         font.setHintingPreference(_qt_enum(QFont, "HintingPreference", "PreferFullHinting"))
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("Font HintingPreference fallback: %s", exc)
     widget.setFont(font)
 
 

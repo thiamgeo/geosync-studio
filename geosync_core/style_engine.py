@@ -6,6 +6,7 @@ import base64
 import hashlib
 import io
 import json
+import logging
 import os
 import re
 import uuid
@@ -14,7 +15,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # nosec B405
+
+_logger = logging.getLogger(__name__)
 
 from .postgis_inspector import sanitize_identifier
 
@@ -138,7 +141,7 @@ class StyleEngine:
     def _unique_svg_filename(src_path: Path, params: dict[str, str], used_names: set[str]) -> str:
         stem = sanitize_identifier(src_path.stem, fallback="symbol")
         if params:
-            param_sig = hashlib.sha1(
+            param_sig = hashlib.sha256(
                 json.dumps(params, sort_keys=True).encode("utf-8")
             ).hexdigest()[:6]
             candidate = f"{stem}_{param_sig}.svg"
@@ -223,7 +226,10 @@ class StyleEngine:
             )
 
         try:
-            root = ET.fromstring(raw_sld_xml)
+            upper_head = raw_sld_xml[:2048].upper()
+            if "<!DOCTYPE" in upper_head or "<!ENTITY" in upper_head:
+                raise ET.ParseError("XML DTD/Entity declarations are disallowed in SLD input")
+            root = ET.fromstring(raw_sld_xml)  # nosec B314
         except ET.ParseError as exc:
             warnings.append(f"SLD XML non parseable ({exc}) ; envoi brut conservé.")
             raw_hash = hashlib.sha256(raw_sld_xml.encode("utf-8")).hexdigest()
@@ -367,7 +373,8 @@ class StyleHistoryStore:
             for k, v in (item.get("svg_assets_b64") or {}).items():
                 try:
                     assets[str(k)] = base64.b64decode(v.encode("ascii"))
-                except Exception:
+                except Exception as exc:
+                    _logger.debug("Skipping invalid base64 SVG asset %s in history: %s", k, exc)
                     continue
             revisions.append(
                 StyleRevision(

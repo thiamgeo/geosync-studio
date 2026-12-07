@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import json
+import logging
 import mimetypes
 import queue
 import re
 import shutil
 import socket
-import subprocess
+import subprocess  # nosec B404
 import threading
 import time
+
+_logger = logging.getLogger(__name__)
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -68,7 +71,7 @@ class WebGISServer:
     def __init__(
         self,
         dist_dir: str | Path,
-        host: str = "0.0.0.0",
+        host: str = "",
         port: int = 8765,
         geoserver_config: GeoServerConfig | None = None,
     ) -> None:
@@ -185,12 +188,12 @@ class WebGISServer:
         if httpd is not None:
             try:
                 httpd.shutdown()
-            except Exception:
-                pass
+            except Exception as exc:
+                _logger.debug("HTTP server shutdown note: %s", exc)
             try:
                 httpd.server_close()
-            except Exception:
-                pass
+            except Exception as exc:
+                _logger.debug("HTTP server close note: %s", exc)
 
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=2.0)
@@ -198,8 +201,8 @@ class WebGISServer:
 
         try:
             self._proxy_session.close()
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("Proxy session close note: %s", exc)
         self._proxy_session = requests.Session()
 
     def _bind_http_server(self) -> ThreadingHTTPServer:
@@ -454,17 +457,21 @@ class CloudflaredTunnel:
         self._public_url = ""
         url_ready = threading.Event()
 
-        self._proc = subprocess.Popen(
+        if not str(local_url or "").startswith(("http://127.0.0.1:", "http://localhost:")):
+            raise ValueError("URL locale invalide pour le tunnel cloudflared.")
+        self._proc = subprocess.Popen(  # nosec B603
             [exe, "tunnel", "--no-autoupdate", "--url", local_url],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
             encoding="utf-8",
             errors="replace",
+            shell=False,
         )
 
         def _watch_output() -> None:
-            assert self._proc is not None and self._proc.stdout is not None
+            if self._proc is None or self._proc.stdout is None:
+                return
             for line in self._proc.stdout:
                 m = self._URL_RE.search(line)
                 if m:
@@ -497,5 +504,5 @@ class CloudflaredTunnel:
             except Exception:
                 try:
                     proc.kill()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    _logger.debug("Unable to kill cloudflared process: %s", exc)

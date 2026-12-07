@@ -115,21 +115,24 @@ class PostGISInspector:
         tables: list[dict[str, Any]] = []
         try:
             with conn.cursor() as cur:
-                params: list[Any] = []
-                where_clause = ""
                 if schema:
-                    where_clause = "WHERE f_table_schema = %s"
-                    params.append(schema)
-
-                cur.execute(
-                    f"""
-                    SELECT f_table_schema, f_table_name, f_geometry_column, srid, type
-                    FROM geometry_columns
-                    {where_clause}
-                    ORDER BY f_table_schema, f_table_name;
-                    """,
-                    params,
-                )
+                    cur.execute(
+                        """
+                        SELECT f_table_schema, f_table_name, f_geometry_column, srid, type
+                        FROM geometry_columns
+                        WHERE f_table_schema = %s
+                        ORDER BY f_table_schema, f_table_name;
+                        """,
+                        (schema,),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        SELECT f_table_schema, f_table_name, f_geometry_column, srid, type
+                        FROM geometry_columns
+                        ORDER BY f_table_schema, f_table_name;
+                        """
+                    )
                 for row in cur.fetchall():
                     tables.append(
                         {
@@ -142,15 +145,24 @@ class PostGISInspector:
                     )
 
                 try:
-                    cur.execute(
-                        f"""
-                        SELECT f_table_schema, f_table_name, f_geography_column, srid, type
-                        FROM geography_columns
-                        {where_clause}
-                        ORDER BY f_table_schema, f_table_name;
-                        """,
-                        params,
-                    )
+                    if schema:
+                        cur.execute(
+                            """
+                            SELECT f_table_schema, f_table_name, f_geography_column, srid, type
+                            FROM geography_columns
+                            WHERE f_table_schema = %s
+                            ORDER BY f_table_schema, f_table_name;
+                            """,
+                            (schema,),
+                        )
+                    else:
+                        cur.execute(
+                            """
+                            SELECT f_table_schema, f_table_name, f_geography_column, srid, type
+                            FROM geography_columns
+                            ORDER BY f_table_schema, f_table_name;
+                            """
+                        )
                     seen = {(t["schema"], t["table"], t["geom_column"]) for t in tables}
                     for row in cur.fetchall():
                         key = (row[0], row[1], row[2])

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from qgis.core import Qgis, QgsMessageLog, QgsProject
 from qgis.PyQt.QtGui import QIcon, QKeySequence
 from qgis.PyQt.QtWidgets import QAction, QToolBar
+
+_logger = logging.getLogger(__name__)
 
 from .i18n import tr
 from .ui.main_dock import GeoSyncDockWidget
@@ -94,8 +97,8 @@ class GeoSyncStudioPlugin:
             for sig in (proj.layersAdded, proj.layersRemoved):
                 try:
                     sig.disconnect(self._on_project_layers_changed)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    _logger.debug("Unable to disconnect project signal on unload: %s", exc)
             self._project_signals_connected = False
 
         if self.dock is not None:
@@ -176,7 +179,7 @@ class GeoSyncStudioPlugin:
             QgsMessageLog.logMessage(
                 f"GeoSync Studio quick_refresh error: {exc}",
                 "GeoSync Studio",
-                Qgis.Warning,
+                Qgis.MessageLevel.Warning,
             )
 
     def _on_project_layers_changed(self, *_args) -> None:
@@ -191,5 +194,5 @@ class GeoSyncStudioPlugin:
             QgsMessageLog.logMessage(
                 f"GeoSync Studio project layer sync warning: {exc}",
                 "GeoSync Studio",
-                Qgis.Warning,
+                Qgis.MessageLevel.Warning,
             )

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import logging
+
 from qgis.core import QgsApplication
 from qgis.PyQt.QtCore import QSettings
 
+_logger = logging.getLogger(__name__)
 _LANG_OVERRIDE: str | None = None
 
 _TRANSLATIONS_EN: dict[str, str] = {
@@ -502,8 +505,8 @@ def get_language() -> str:
         app_loc = str(QgsApplication.locale() or "").strip()
         if app_loc:
             return resolve_language_from_locale(app_loc)
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("Unable to read QgsApplication.locale(): %s", exc)
     user_loc = str(QSettings().value("locale/userLocale", "fr") or "fr")
     return resolve_language_from_locale(user_loc)
 

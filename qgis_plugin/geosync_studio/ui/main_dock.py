@@ -498,7 +498,7 @@ class GeoSyncDockWidget(QDockWidget):
             head.addWidget(logo, 0)
         title_box = QVBoxLayout()
         title_box.setSpacing(2)
-        t_lbl = QLabel("GeoSync Studio v1.0.0")
+        t_lbl = QLabel("GeoSync Studio v1.0.1")
         t_lbl.setStyleSheet(f"font-family: {UI_FONT_FAMILY}; font-size: 15px; font-weight: 700; color: #0F172A;")
         c_lbl = QLabel("© GeoSync Studio — Cheikh THIAM (GNU GPL v3)")
         c_lbl.setStyleSheet(f"font-family: {UI_FONT_FAMILY}; font-size: 11.5px; color: #475569;")

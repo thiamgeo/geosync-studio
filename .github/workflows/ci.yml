@@ -52,4 +52,4 @@ jobs:
 
       - name: Verify ZIP is completely self-contained
         run: |
-          python -c "import tempfile, zipfile, sys; tmp=tempfile.mkdtemp(); zipfile.ZipFile('dist/geosync_studio.zip').extractall(tmp); sys.path.insert(0, tmp + '/geosync_studio'); import geosync_core; assert geosync_core.__version__ == '1.0.0'"
+          python -c "import tempfile, zipfile, sys; tmp=tempfile.mkdtemp(); zipfile.ZipFile('dist/geosync_studio.zip').extractall(tmp); sys.path.insert(0, tmp + '/geosync_studio'); import geosync_core; assert geosync_core.__version__ == '1.0.1'"

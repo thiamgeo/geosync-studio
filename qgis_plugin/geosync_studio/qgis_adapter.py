@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import tempfile
 from pathlib import Path
 from typing import Iterable
+
+_logger = logging.getLogger(__name__)
 
 from qgis.core import (
     QgsApplication,
@@ -206,7 +209,8 @@ def list_qgis_postgres_connections(
                     authcfg_id=authcfg_id,
                 )
             )
-        except Exception:
+        except Exception as exc:
+            _logger.debug("Skipping PostgreSQL connection %s: %s", conn_name, exc)
             continue
     return results
 
@@ -270,8 +274,8 @@ def get_history_dir() -> str:
         base = QgsApplication.qgisSettingsDirPath()
         if base:
             return str(Path(base) / "geosync_studio" / "history")
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("Unable to resolve qgisSettingsDirPath for history: %s", exc)
     return str(Path(tempfile.gettempdir()) / "geosync_studio" / "history")
 
 
@@ -281,8 +285,8 @@ def get_layer_opacity(layer_id: str) -> float:
         layer = QgsProject.instance().mapLayer(layer_id)
         if layer is not None and layer.isValid():
             return float(layer.opacity())
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("Unable to read opacity for layer %s: %s", layer_id, exc)
     return 1.0
 
 
@@ -421,7 +425,7 @@ def export_layer_to_geopackage(layer_id: str, out_dir: str, table_name: str) -> 
     options.driverName = "GPKG"
     options.layerName = safe_table
     options.fileEncoding = "UTF-8"
-    options.actionOnExistingFile = QgsVectorFileWriter.CreateOrOverwriteFile
+    options.actionOnExistingFile = QgsVectorFileWriter.ActionOnExistingFile.CreateOrOverwriteFile
 
     res = QgsVectorFileWriter.writeAsVectorFormatV3(
         layer,
@@ -431,7 +435,7 @@ def export_layer_to_geopackage(layer_id: str, out_dir: str, table_name: str) -> 
     )
     err_code = res[0]
     err_msg = res[1] if len(res) > 1 else ""
-    if err_code != QgsVectorFileWriter.NoError:
+    if err_code != QgsVectorFileWriter.WriterError.NoError:
         raise RuntimeError(f"Échec export GeoPackage ({safe_table}) : {err_msg}")
     return gpkg_path
 
@@ -472,7 +476,7 @@ def import_local_layer_to_postgis(
         False,
         {"overwrite": False},
     )
-    if err != QgsVectorLayerExporter.NoError:
+    if err != QgsVectorLayerExporter.ExportError.NoError:
         raise RuntimeError(f"Import PostGIS échoué pour '{safe_table}' : {err_msg}")
 
 
@@ -579,8 +583,8 @@ def get_webgis_build_dir() -> str:
             out = Path(base) / "geosync_studio" / "webgis_dist"
             out.mkdir(parents=True, exist_ok=True)
             return str(out)
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("Unable to resolve qgisSettingsDirPath for WebGIS build dir: %s", exc)
     out = Path(tempfile.gettempdir()) / "geosync_studio" / "webgis_dist"
     out.mkdir(parents=True, exist_ok=True)
     return str(out)
@@ -652,13 +656,13 @@ def export_layer_to_geojson(
         try:
             if layer.featureCount() > 50000:
                 eff_precision = 4
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("Unable to read featureCount for %s: %s", layer_id, exc)
 
     options = QgsVectorFileWriter.SaveVectorOptions()
     options.driverName = "GeoJSON"
     options.fileEncoding = "UTF-8"
-    options.actionOnExistingFile = QgsVectorFileWriter.CreateOrOverwriteFile
+    options.actionOnExistingFile = QgsVectorFileWriter.ActionOnExistingFile.CreateOrOverwriteFile
     options.layerOptions = [f"COORDINATE_PRECISION={eff_precision}", "RFC7946=YES"]
     options.ct = QgsCoordinateTransform(layer.crs(), wgs84, QgsProject.instance())
 
@@ -670,7 +674,7 @@ def export_layer_to_geojson(
     )
     err_code = res[0]
     err_msg = res[1] if len(res) > 1 else ""
-    if err_code != QgsVectorFileWriter.NoError:
+    if err_code != QgsVectorFileWriter.WriterError.NoError:
         raise RuntimeError(f"Échec export GeoJSON ({layer.name()}) : {err_msg}")
 
     bounds = get_layer_wgs84_bounds(layer_id)
@@ -694,14 +698,15 @@ def _symbol_to_maplibre_dict(symbol) -> dict:
         color = symbol.color()
         defaults["fill_color"] = color.name()
         defaults["fill_opacity"] = round(color.alphaF() * float(symbol.opacity()), 3)
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("Unable to read base symbol color/opacity: %s", exc)
 
     try:
         is_line = isinstance(symbol, QgsLineSymbol)
         if not is_line and hasattr(symbol, "type"):
             is_line = int(symbol.type()) == 1
-    except Exception:
+    except Exception as exc:
+        _logger.debug("Unable to detect line symbol type: %s", exc)
         is_line = False
 
     if is_line:
@@ -714,8 +719,8 @@ def _symbol_to_maplibre_dict(symbol) -> dict:
                 lw = float(symbol.symbolLayer(0).width())
             if lw > 0.0:
                 defaults["stroke_width"] = round(max(1.0, lw * 3.5 if lw < 1.0 else lw), 2)
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("Unable to read line symbol width: %s", exc)
         return defaults
 
     try:
@@ -738,8 +743,8 @@ def _symbol_to_maplibre_dict(symbol) -> dict:
             if hasattr(sl, "size"):
                 sz = float(sl.size())
                 defaults["radius"] = round(max(3.0, min(18.0, sz * 2.2)), 2)
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("Unable to inspect symbolLayer properties: %s", exc)
 
     return defaults
 
@@ -800,8 +805,8 @@ def extract_layer_maplibre_style(layer_id: str) -> dict:
     else:
         try:
             style["symbol"] = _symbol_to_maplibre_dict(renderer.symbol())
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("Fallback single symbol extraction for %s: %s", layer_id, exc)
 
     # Extract simple labels if enabled
     try:
@@ -825,8 +830,8 @@ def extract_layer_maplibre_style(layer_id: str) -> dict:
                         "halo_color": halo_col,
                         "halo_width": halo_w,
                     }
-    except Exception:
-        pass
+    except Exception as exc:
+        _logger.debug("Label extraction skipped for %s: %s", layer_id, exc)
 
     return style
 

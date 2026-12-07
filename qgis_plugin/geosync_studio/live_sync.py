@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from qgis.core import QgsProject
 from qgis.PyQt.QtCore import QObject, QTimer, pyqtSignal
+
+_logger = logging.getLogger(__name__)
 
 try:
     from qgis.PyQt import sip as _sip
@@ -126,7 +129,8 @@ class AutoSyncController(QObject):
                 try:
                     getattr(layer, sig_name).connect(slot)
                     self._layer_connections.append((layer_id, layer, sig_name, slot))
-                except Exception:
+                except Exception as exc:
+                    _logger.debug("Skipping signal %s on layer %s: %s", sig_name, layer_id, exc)
                     continue
 
     def _connect_all(self) -> None:
@@ -144,8 +148,8 @@ class AutoSyncController(QObject):
                         slot = lambda *_args: self._mark_order_dirty()
                         getattr(root, tree_sig_name).connect(slot)
                         self._project_connections.append((root, tree_sig_name, slot))
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("Unable to attach layerTreeRoot signals: %s", exc)
 
         if self._watch_all_layers:
             if hasattr(proj, "layersWillBeRemoved"):
@@ -153,16 +157,16 @@ class AutoSyncController(QObject):
                     slot = lambda layer_ids: self._on_layers_will_be_removed(layer_ids)
                     proj.layersWillBeRemoved.connect(slot)
                     self._project_connections.append((proj, "layersWillBeRemoved", slot))
-                except Exception:
-                    pass
+                except Exception as exc:
+                    _logger.debug("Unable to attach layersWillBeRemoved signal: %s", exc)
             for proj_sig_name in ("layersAdded", "layersRemoved", "readProject"):
                 if hasattr(proj, proj_sig_name):
                     try:
                         slot = lambda *_args: self._on_project_layers_changed()
                         getattr(proj, proj_sig_name).connect(slot)
                         self._project_connections.append((proj, proj_sig_name, slot))
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        _logger.debug("Unable to attach project signal %s: %s", proj_sig_name, exc)
 
     def _on_layers_will_be_removed(self, layer_ids: list[str] | Any) -> None:
         if isinstance(layer_ids, (list, tuple, set)):

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import base64
-from xml.sax.saxutils import escape as xml_escape
+from html import escape as xml_escape
 
 # GF(256) lookup tables for QR Reed-Solomon (primitive polynomial 0x11D)
 _GF_EXP = [0] * 512
@@ -400,7 +400,8 @@ def encode_qr_matrix(data: str, prefer_ecc: str = "M") -> list[list[bool]]:
             best_score = sc
             best_grid = cand
 
-    assert best_grid is not None
+    if best_grid is None:
+        raise RuntimeError("QR matrix generation failed")
     return best_grid
 
 
@@ -433,8 +434,8 @@ def qr_to_svg(
             else:
                 c += 1
 
-    safe_dark = xml_escape(dark_color, {'"': "&quot;"})
-    safe_light = xml_escape(light_color, {'"': "&quot;"})
+    safe_dark = xml_escape(dark_color, quote=True)
+    safe_light = xml_escape(light_color, quote=True)
     body = "".join(rects)
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {total} {total}" '

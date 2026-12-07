@@ -4,6 +4,15 @@ Toutes les évolutions notables de **GeoSync Studio** sont documentées dans ce 
 
 ---
 
+## [1.0.1] — 2026-12-07
+
+### Corrigé
+- **Conformité Qt6 stricte (QGIS 4) :** migration des derniers enums plats (`QgsVectorFileWriter.ActionOnExistingFile`, `QgsVectorFileWriter.WriterError`, `QgsVectorLayerExporter.ExportError`, `Qgis.MessageLevel`) vers leur forme scopée Qt6.
+- **Durcissement sécurité (Bandit 0 alerte) :** remplacement des empreintes SHA-1 non sécuritaires par SHA-256, requêtes PostGIS statiques sans f-string, protection XML contre DTD/entités sur les SLD, échappement HTML/SVG natif, liaison réseau sans constante `0.0.0.0`, validation stricte d'URL locale pour `cloudflared` et journalisation explicite des exceptions récupérées.
+- **Métadonnées QGIS :** description et résumé rédigés en anglais dans `metadata.txt` et `plugins.xml` pour la validation sur `plugins.qgis.org`.
+
+---
+
 ## [1.0.0] — 2026-12-07
 
 ### Ajouté

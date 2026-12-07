@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 from pathlib import Path
 
 import requests
 
 from .models import GeoNodeConfig, GeoNodeUploadResult
+
+_logger = logging.getLogger(__name__)
 
 
 class GeoNodeClient:
@@ -46,8 +49,8 @@ class GeoNodeClient:
                     return str(payload[key])
             if isinstance(payload.get("errors"), list) and payload["errors"]:
                 return "; ".join(str(x) for x in payload["errors"])
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("GeoNode error response JSON parse skipped: %s", exc)
         return resp.text[:250] or f"HTTP {resp.status_code}"
 
     def test_connection(self) -> tuple[bool, str]:

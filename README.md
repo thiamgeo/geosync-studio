@@ -2,11 +2,11 @@
 
 <img src="qgis_plugin/geosync_studio/resources/icon.svg" alt="Logo GeoSync Studio" width="72" height="72" />
 
-# GeoSync Studio v1.0.0
+# GeoSync Studio v1.0.1
 
 **Publication fluide de projets QGIS vers GeoServer et GeoNode, avec diffusion de cartes WebGIS MapLibre GL JS 24h/24.**
 
-[![Version](https://img.shields.io/badge/version-1.0.0-2563EB?style=flat-square)](https://github.com/thiamgeo/geosync-studio/releases)
+[![Version](https://img.shields.io/badge/version-1.0.1-2563EB?style=flat-square)](https://github.com/thiamgeo/geosync-studio/releases)
 [![QGIS](https://img.shields.io/badge/QGIS-3.28%20%E2%86%92%204.x-589632?style=flat-square&logo=qgis&logoColor=white)](https://qgis.org/)
 [![Qt](https://img.shields.io/badge/Qt5%20%2F%20Qt6-Compatible-41CD52?style=flat-square)](https://github.com/thiamgeo/geosync-studio)
 [![Langues](https://img.shields.io/badge/i18n-FR%20%7C%20EN-0EA5E9?style=flat-square)](qgis_plugin/geosync_studio/i18n/__init__.py)

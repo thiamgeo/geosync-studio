@@ -5,12 +5,15 @@ from __future__ import annotations
 import base64
 from concurrent.futures import ThreadPoolExecutor
 import json
+import logging
 import mimetypes
 import re
 import struct
 import time
 from pathlib import Path
 from typing import Callable
+
+_logger = logging.getLogger(__name__)
 
 import requests
 
@@ -317,8 +320,8 @@ class CloudflarePagesDeployer:
             errs = payload.get("errors") or []
             if errs:
                 return "; ".join(str(e.get("message") or e) for e in errs)
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("Cloudflare error response JSON parse skipped: %s", exc)
         return resp.text[:250] or f"HTTP {resp.status_code}"
 
     def detect_accounts(self) -> list[dict]:
@@ -455,8 +458,8 @@ class CloudflarePagesDeployer:
         try:
             cache_path.parent.mkdir(parents=True, exist_ok=True)
             cache_path.write_text(json.dumps(cache), encoding="utf-8")
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("Unable to persist BLAKE3 hash cache %s: %s", cache_path, exc)
 
     def deploy_directory(
         self,

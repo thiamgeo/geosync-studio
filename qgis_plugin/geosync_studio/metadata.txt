@@ -3,11 +3,12 @@ name=GeoSync Studio
 qgisMinimumVersion=3.28
 qgisMaximumVersion=4.99
 description=Publish QGIS projects to GeoServer and GeoNode (live PostGIS, GeoPackage, real-time SLD sync) and share 24/7 MapLibre WebGIS maps.
-version=1.0.0
+version=1.0.1
 author=Cheikh THIAM
 email=thiam.cheikhh01@gmail.com
 about=GeoSync Studio streamlines publishing QGIS projects to GeoServer and GeoNode (auto-detected PostGIS or zero-config GeoPackage, smart pre-flight diagnostics, high-fidelity SLD 1.1 with embedded parametric SVG icons/labels/opacity, SHA-256 Live Sync with GWC cache purge and 5-revision rollback, secret-free .geosync.json team profiles, FR/EN UI) and generates interactive MapLibre GL JS WebGIS maps deployable 24/7 to Cloudflare Pages, offline ZIP, or local Wi-Fi preview with QR Code.
-changelog=1.0.0 - Stable release (v1.0.0): bilingual FR/EN UI, Qt5/Qt6 compatibility, secret-free team profile export/import (.geosync.json), GeoNode API v2 connector, Cloudflare GZIP/sharding, MapLibre layer drag-and-drop ordering, and validated self-contained ZIP packaging.
+changelog=1.0.1 - Security hardening (0 Bandit alerts) and full QGIS 4 / Qt6 scoped enum compatibility.
+  1.0.0 - Stable release (v1.0.0): bilingual FR/EN UI, Qt5/Qt6 compatibility, secret-free team profile export/import (.geosync.json), GeoNode API v2 connector, Cloudflare GZIP/sharding, MapLibre layer drag-and-drop ordering, and validated self-contained ZIP packaging.
   0.3.0 - Interactive MapLibre GL JS WebGIS viewer (legend, popups, search, measure, basemaps), 24/7 Cloudflare Pages direct upload, local Wi-Fi preview with CORS-free GeoServer proxy, SSE live reload, and SVG QR Code.
   0.2.0 - High-fidelity SLD 1.1 export (parametric SVG ZIP embedding, opacity, labels), SHA-256 quick refresh, 1.8s debounced Auto-Sync, GWC cache purge, and 5-revision style rollback.
   0.1.0 - Initial release: unified GeoServer/PostGIS/GeoPackage connection, pre-flight project diagnostics, non-destructive publishing, and step-by-step assistant.
