@@ -1,10 +1,10 @@
 <div align="center">
 
-<img src="qgis_plugin/geosync_studio/resources/icon.svg" alt="Logo GeoSync Studio" width="76" height="76" />
+<img src="qgis_plugin/geosync_studio/resources/icon.svg" alt="Logo GeoSync Studio" width="72" height="72" />
 
 # GeoSync Studio v1.0.0
 
-**Publiez vos projets QGIS vers GeoServer & GeoNode en quelques clics et partagez des cartes WebGIS MapLibre GL JS 24h/24.**
+**Publication fluide de projets QGIS vers GeoServer et GeoNode, avec diffusion de cartes WebGIS MapLibre GL JS 24h/24.**
 
 [![Version](https://img.shields.io/badge/version-1.0.0-2563EB?style=flat-square)](https://github.com/thiamsciencess/geosync-studio/releases)
 [![QGIS](https://img.shields.io/badge/QGIS-3.28%20%E2%86%92%204.x-589632?style=flat-square&logo=qgis&logoColor=white)](https://qgis.org/)
@@ -13,173 +13,131 @@
 [![CI](https://github.com/thiamsciencess/geosync-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/thiamsciencess/geosync-studio/actions/workflows/ci.yml)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg?style=flat-square)](LICENSE)
 
-[Installation QGIS](#-installation-dans-qgis-utilisateurs) · [Comment ça marche ?](#-comment-ça-marche-en-4-étapes) · [Fonctionnalités WebGIS](#-carte-webgis-interactive-maplibre-gl-js) · [Développement & Tests](#-développement--tests)
+[Documentation complète](https://thiamsciencess.github.io/geosync-studio/) · [Installation QGIS](#installation-dans-qgis) · [Workflow en 4 étapes](#workflow-en-4-étapes) · [Développement & Tests](#développement-et-tests)
 
 </div>
 
 ---
 
-**GeoSync Studio** est une extension QGIS open-source accompagnée d'un moteur Python autonome (`geosync_core`). Elle supprime la friction entre la cartographie bureautique sous **QGIS** et la diffusion web (**GeoServer**, **GeoNode API v2**, **Cloudflare Pages 24h/24** ou **Aperçu Wi-Fi local**).
+**GeoSync Studio** est une extension QGIS open-source associée à un moteur Python autonome (`geosync_core`). Elle simplifie le passage entre le bureau SIG sous **QGIS** et le web géospatial (**GeoServer**, **GeoNode API v2**, **Cloudflare Pages 24h/24** et **Aperçu Wi-Fi local**).
+
+- **Site de documentation officiel :** https://thiamsciencess.github.io/geosync-studio/
+- **URL du dépôt d'extensions QGIS (recherche directe) :** `https://thiamsciencess.github.io/geosync-studio/plugins.xml`
 
 <p align="center">
-  <img src="docs/screenshots/webgis_maplibre_viewer.png" alt="Aperçu de la carte WebGIS MapLibre GL JS générée par GeoSync Studio" width="100%" />
+  <img src="docs/screenshots/qgis_workspace.png" alt="QGIS avec le panneau GeoSync Studio sur un projet du Sénégal" width="100%" />
   <br />
-  <em>Carte WebGIS MapLibre GL JS générée par GeoSync Studio : légende interactive, réordonnancement des couches par glisser-déposer, opacité temps réel, recherche attributaire, mesures distance/surface et fonds sans clé API.</em>
+  <em>Interface réelle de QGIS avec GeoSync Studio ancré à droite sur un projet multi-sources (PostGIS et fichiers locaux).</em>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/webgis_maplibre_viewer.png" alt="Visionneuse WebGIS MapLibre GL JS générée par GeoSync Studio" width="100%" />
+  <br />
+  <em>Carte WebGIS MapLibre GL JS générée : légende interactive, réorganisation des couches par glisser-déposer, curseurs d'opacité, recherche attributaire et outils de mesure.</em>
 </p>
 
 ---
 
-## ✨ Pourquoi GeoSync Studio ?
+## Points forts
 
-| Fonctionnalité | Ce que fait GeoSync Studio pour vous |
+| Capacité | Description |
 | :--- | :--- |
-| **Workflow guidé en 4 étapes** | Panneau clair (*Connexion → Couches → Publier → WebGIS*) adapté aux débutants comme aux équipes SIG avancées. |
-| **Protection non destructive** | Ne supprime ni n'écrase jamais les couches d'autres projets déjà présentes dans un workspace GeoServer. |
-| **PostGIS direct ou GeoPackage auto** | Auto-détecte les couches PostgreSQL/PostGIS de QGIS (avec réutilisation des identifiants `QgsAuthManager`) ou exporte automatiquement en GeoPackage sans configuration. |
-| **Symbologie SLD 1.1 haute fidélité** | Préserve symboles, catégories, graduations, opacité globale, étiquettes/halos et embarque les **icônes SVG paramétriques** (`param(fill)`/`param(outline)`) dans une archive style ZIP. |
-| **Live Sync & Rollback (< 1s)** | Compare l'empreinte SHA-256 des styles, met à jour uniquement ce qui a changé, purge automatiquement **GeoWebCache (GWC)** et conserve un historique de **5 versions** restaurables en 1 clic. |
-| **WebGIS 24h/24 sans serveur** | Déploie vos cartes vers **Cloudflare Pages** (gratuit, HTTPS permanent) avec compression **GZIP + découpage automatique** (`<= 22 Mo` par fichier) pour les grosses couches, et export hors-ligne `.zip`. |
-| **Aperçu Wi-Fi & QR Code** | Lance un serveur HTTP multi-appareils (PC, Mac, smartphone sur le même Wi-Fi) avec proxy WMS/WFS sans CORS, rechargement **SSE** en direct à chaque modif QGIS et QR Code SVG intégré. |
-| **Profils d'équipe & Bilingue FR/EN** | Export/import de configuration en `.geosync.json` (zéro mot de passe ni token stocké) et traduction automatique selon la langue QGIS. |
+| **Assistant guidé en 4 étapes** | Interface claire (*Connexion -> Couches -> Publier -> WebGIS*) bilingue automatique FR / EN selon la locale QGIS. |
+| **Protection non destructive** | Préserve systématiquement les autres couches et entrepôts déjà présents dans le workspace GeoServer cible. |
+| **PostGIS direct ou GeoPackage auto** | Auto-détecte les couches PostgreSQL du projet QGIS (`QgsAuthManager`) ou exporte automatiquement en GeoPackage sans configuration. |
+| **Symbologie SLD 1.1 haute fidélité** | Préserve symboles, classes, opacité, étiquettes/halos et embarque les SVG paramétriques en ZIP. |
+| **Live Sync et Rollback (< 1s)** | Diff SHA-256 pour ne pousser que les styles modifiés, purge automatique GeoWebCache (GWC) et historique restaurable sur 5 versions. |
+| **Cloudflare Pages 24h/24** | Déploiement HTTPS gratuit sans GeoServer requis, avec compression GZIP et découpage automatique sous 22 Mo pour les couches volumineuses, plus export hors-ligne `.zip`. |
+| **Aperçu local Wi-Fi et SSE** | Serveur HTTP multi-appareils avec proxy GeoServer sans CORS, rechargement temps réel SSE et QR Code SVG intégré. |
+| **Connecteur GeoNode (API v2)** | Publication directe des données, styles SLD et résumés vers un portail GeoNode. |
 
 ---
 
-## 🚀 Installation dans QGIS (utilisateurs)
+## Installation dans QGIS
 
-1. Téléchargez le fichier **`geosync_studio.zip`** depuis la page officielle des [**Releases GitHub v1.0.0**](https://github.com/thiamsciencess/geosync-studio/releases/latest). *(Ne téléchargez pas le ZIP brut "Source code" de GitHub : utilisez bien `geosync_studio.zip` joint à la Release.)*
-2. Ouvrez **QGIS** (3.28 ou supérieur, compatibilité QGIS 4 / Qt6 incluse).
-3. Allez dans le menu **Extensions → Installer/Gérer les extensions… → Installer depuis un ZIP**.
-4. Sélectionnez `geosync_studio.zip`, puis cliquez sur **Installer l'extension**.
-5. Ouvrez l'assistant depuis le menu **Internet → GeoSync Studio → GeoSync Studio** ou l'icône dans la barre d'outils.
+### Méthode recommandée : directement depuis QGIS
+
+1. Dans QGIS, ouvrez **Extensions -> Installer/Gérer les extensions...**.
+2. Recherchez **`GeoSync Studio`** dans l'onglet **Toutes** et cliquez sur **Installer l'extension**.
+
+*(Note : tant que l'extension n'est pas encore référencée sur le dépôt officiel QGIS, ajoutez simplement l'adresse suivante une seule fois dans **Extensions -> Paramètres -> Dépôts d'extensions -> Ajouter...** pour que **GeoSync Studio** apparaisse directement dans la barre de recherche QGIS avec mises à jour automatiques :)*
+
+```text
+https://thiamsciencess.github.io/geosync-studio/plugins.xml
+```
+
+### Méthode alternative : installation manuelle (.zip)
+
+1. Téléchargez `geosync_studio.zip` depuis les [Releases GitHub](https://github.com/thiamsciencess/geosync-studio/releases/latest).
+2. Dans QGIS : **Extensions -> Installer/Gérer les extensions... -> Installer depuis un ZIP**.
 
 ---
 
-## 🧭 Comment ça marche en 4 étapes
+## Workflow en 4 étapes
 
 <table>
   <tr>
     <td width="50%" valign="top">
       <h4 align="center">1. Connexion unifiée</h4>
-      <p align="center"><img src="docs/screenshots/step1_connexion.png" alt="Étape 1 : Connexion GeoServer et Source de données" width="340" /></p>
-      <ul>
-        <li>Renseignez l'URL, l'utilisateur et le mot de passe GeoServer (bouton afficher/masquer inclus).</li>
-        <li>Choisissez ou créez un <strong>Workspace</strong> cible avec protection non destructive active.</li>
-        <li>Sélectionnez <strong>GeoPackage automatique</strong> (zéro config) ou <strong>PostGIS direct</strong> (détection des connexions QGIS).</li>
-      </ul>
+      <p align="center"><img src="docs/screenshots/step1_connexion.png" alt="Étape 1 : Connexion GeoServer et PostGIS" width="340" /></p>
+      <p>Configuration GeoServer (identifiants protégés, création de workspace) et choix entre GeoPackage automatique ou PostGIS direct avec auto-détection des couches actives.</p>
     </td>
     <td width="50%" valign="top">
-      <h4 align="center">2. Couches &amp; Santé du projet</h4>
-      <p align="center"><img src="docs/screenshots/step2_couches.png" alt="Étape 2 : Sélection des couches et diagnostic" width="340" /></p>
-      <ul>
-        <li>Filtrez en temps réel vos couches vecteurs/rasters avec icônes de géométrie et renommez le <em>Nom publié</em> par double-clic.</li>
-        <li>Cliquez sur <strong>Vérifier</strong> pour auditer SCR manquants, doublons, noms spéciaux, couches vides et connectivité avec correctifs en 1 clic.</li>
-      </ul>
+      <h4 align="center">2. Couches et Santé du projet</h4>
+      <p align="center"><img src="docs/screenshots/step2_couches.png" alt="Étape 2 : Couches et diagnostic" width="340" /></p>
+      <p>Tableau filtrable en temps réel, renommage direct par double-clic sur le nom publié et audit préalable (SCR, doublons, géométries, connectivité) avec corrections assistées.</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h4 align="center">3. Publication &amp; Live Sync</h4>
-      <p align="center"><img src="docs/screenshots/step3_publication.png" alt="Étape 3 : Publication GeoServer, Live Sync et GeoNode" width="340" /></p>
-      <ul>
-        <li>Publiez données + styles <strong>SLD 1.1</strong> + icônes SVG + <strong>Layer Group</strong> respectant l'ordre QGIS.</li>
-        <li><strong>Actualiser (<code>Ctrl+Alt+S</code>)</strong> ou <strong>Sync Auto</strong> ne pousse que les styles modifiés en moins d'une seconde.</li>
-        <li>Historique SLD 5 versions avec <strong>Rollback</strong> instantané et connecteur optionnel <strong>GeoNode API v2</strong>.</li>
-      </ul>
+      <h4 align="center">3. Publication, Live Sync et GeoNode</h4>
+      <p align="center"><img src="docs/screenshots/step3_publication.png" alt="Étape 3 : Publication et Live Sync" width="340" /></p>
+      <p>Publication non destructive avec styles SLD 1.1 + SVG, création de Layer Group dans l'ordre QGIS, actualisation différentielle (<code>Ctrl+Alt+S</code>), Sync Auto et connecteur GeoNode API v2.</p>
     </td>
     <td width="50%" valign="top">
-      <h4 align="center">4. Carte WebGIS &amp; Partage</h4>
-      <p align="center"><img src="docs/screenshots/step4_webgis.png" alt="Étape 4 : Déploiement Cloudflare 24h/24 et Aperçu Wi-Fi" width="340" /></p>
-      <ul>
-        <li><strong>Publier en ligne (24h/24) :</strong> hébergement HTTPS gratuit sur Cloudflare Pages (même PC éteint) avec auto-actualisation optionnelle et export <code>.zip</code> hors-ligne.</li>
-        <li><strong>Aperçu local (Wi-Fi) :</strong> carte instantanée (GeoServer WMS ou autonome) accessible sur PC et smartphone via QR Code, synchronisée en direct via SSE.</li>
-      </ul>
+      <h4 align="center">4. Carte WebGIS et Partage</h4>
+      <p align="center"><img src="docs/screenshots/step4_webgis.png" alt="Étape 4 : WebGIS et Cloudflare Pages" width="340" /></p>
+      <p>Déploiement 24h/24 sur Cloudflare Pages (avec auto-synchronisation et export hors-ligne <code>.zip</code>) ou aperçu local Wi-Fi temps réel avec QR Code pour smartphone.</p>
     </td>
   </tr>
 </table>
 
----
-
-## 🗺 Carte WebGIS interactive MapLibre GL JS
-
-La carte générée fonctionne aussi bien en ligne (`https://<projet>.pages.dev`), sur votre réseau local (`http://<IP-WiFi>:8765`), que directement hors-ligne après décompression d'un export `.zip` :
-
-- **Gestion avancée des couches :** cases à cocher, compteurs d'entités, curseurs d'opacité par couche, zoom rapide sur l'emprise d'une couche, **réorganisation verticale par glisser-déposer ou boutons ↑/↓**.
-- **Outils cartographiques intégrés :**
-  - Recherche instantanée d'objets et d'attributs (desktop et mobile).
-  - Mesure interactive de **distance** (polyligne) et de **surface** (polygone).
-  - Popups d'information multi-couches au clic.
-  - Géolocalisation GPS, barre d'échelle métrique, coordonnées + niveau de zoom.
-- **Fonds de carte sans clé API :** *OSM Standard*, *Esri Plan Rues*, *Esri Clair*, *Esri Sombre*, *Esri Topographique*, *Esri Satellite* et *Aucun fond*.
-- **Optimisation gros volumes :** compression GZIP déterministe + découpage automatique des GeoJSON volumineux sous `22 Mo` pour respecter la limite Cloudflare Pages (`25 Mo` par fichier) avec déduplication BLAKE3 des fichiers inchangés.
+<p align="center">
+  <img src="docs/screenshots/geoserver_preview.png" alt="Rendu WMS réel dans GeoServer OpenLayers" width="88%" />
+  <br />
+  <em>Exemple de rendu WMS dans GeoServer OpenLayers d'un Layer Group publié depuis QGIS par GeoSync Studio.</em>
+</p>
 
 ---
 
-## 🤝 Collaboration & Profils d'équipe (`.geosync.json`)
+## Profils d'équipe (`.geosync.json`)
 
-Depuis l'en-tête du plugin (**Profil ▾**), exportez un fichier `.geosync.json` contenant les paramètres serveur, workspace, options WebGIS et la liste des couches à partager avec vos collègues ou étudiants. **Aucun mot de passe ni jeton API n'est jamais écrit dans le fichier.**
+Le bouton **Profil** dans l'en-tête permet d'exporter ou d'importer la configuration complète d'un projet (GeoServer, workspace, couches, paramètres WebGIS) entre postes ou collègues **sans jamais enregistrer ni exposer aucun mot de passe ou jeton API**.
 
 ---
 
-## 🛠 Développement & Tests
-
-### Architecture du projet
-
-```text
-geosync-studio/
-├── geosync_core/                 # Moteur Python pur (testable sans QGIS)
-│   ├── cloudflare_deployer.py    # Déploiement Direct Upload Cloudflare Pages (BLAKE3)
-│   ├── diagnostics.py            # Pré-vérification intelligente du projet
-│   ├── geonode_client.py         # Client REST GeoNode API v2
-│   ├── geoserver_client.py       # Client REST GeoServer + purge GWC
-│   ├── models.py                 # Dataclasses de configuration & rapports
-│   ├── postgis_inspector.py      # Normalisation d'identifiants & erreurs PostgreSQL
-│   ├── profile_io.py             # Export/import sécurisé de profils .geosync.json
-│   ├── qr_generator.py           # Générateur QR Code SVG pur Python (zéro dépendance)
-│   ├── style_engine.py           # Préparation SLD 1.1, SVG paramétriques & historique
-│   ├── sync_manager.py           # Orchestrateur de publication & Live Sync SHA-256
-│   ├── webgis_builder.py         # Générateur WebGIS MapLibre GL JS + GZIP/sharding
-│   └── webgis_server.py          # Serveur HTTP local multi-thread + proxy GeoServer + SSE
-├── qgis_plugin/geosync_studio/   # Interface PyQGIS (Qt5 / Qt6, bilingue FR / EN)
-│   ├── ui/                       # Onglets 1..4, panneau principal, styles ClearType
-│   ├── i18n/                     # Traductions FR / EN
-│   ├── live_sync.py              # Écouteur temps réel anti-rebond des signaux QGIS
-│   ├── plugin.py                 # Menus, barre d'outils & raccourci Ctrl+Alt+S
-│   └── qgis_adapter.py           # Passerelle PyQGIS <-> geosync_core
-├── scripts/
-│   ├── deploy_dev.ps1            # Liaison en développement dans le profil QGIS
-│   └── package_plugin.py         # Construction & validation de dist/geosync_studio.zip
-├── tests/                        # Suite complète de tests unitaires & intégration PyQGIS
-└── .github/workflows/ci.yml      # Intégration continue GitHub Actions
-```
-
-### Déploiement développeur & empaquetage
+## Développement et tests
 
 ```powershell
-# Lier le plugin dans votre profil QGIS actif (jonction NTFS Windows)
+# Lier le plugin en développement dans le profil QGIS actif (Windows)
 powershell -ExecutionPolicy Bypass -File scripts\deploy_dev.ps1
 
-# Construire et valider l'archive autonome installable dans QGIS
-& "C:\Program Files\QGIS 3.44.10\bin\python-qgis-ltr.bat" scripts\package_plugin.py
-```
-
-### Exécuter les tests
-
-```powershell
 # Vérification syntaxique stricte
 & "C:\Program Files\QGIS 3.44.10\bin\python-qgis-ltr.bat" -W error::SyntaxWarning -m compileall -q geosync_core qgis_plugin
 
-# Suite complète (moteur Python + intégration PyQGIS complète)
+# Suite complète (moteur Python + intégration PyQGIS)
 & "C:\Program Files\QGIS 3.44.10\bin\python-qgis-ltr.bat" -m unittest discover -s tests -v
 
-# Suite moteur Python pur uniquement (sans QGIS)
-python -m unittest tests.test_cloudflare_deployer tests.test_diagnostics tests.test_geonode_client tests.test_geoserver_client tests.test_postgis_inspector tests.test_profile_io tests.test_qr_generator tests.test_style_engine tests.test_sync_manager tests.test_webgis_builder tests.test_webgis_server -v
+# Empaquetage et validation du ZIP utilisateur autonome
+& "C:\Program Files\QGIS 3.44.10\bin\python-qgis-ltr.bat" scripts\package_plugin.py
 ```
 
 ---
 
-## 📄 Historique, Contribution & Licence
+## Auteur et Licence
 
-- Historique complet des versions : [CHANGELOG.md](CHANGELOG.md)
-- Guide de contribution & signalement de bugs : [CONTRIBUTING.md](CONTRIBUTING.md)
+- **Documentation complète :** https://thiamsciencess.github.io/geosync-studio/
+- **Historique des versions :** [CHANGELOG.md](CHANGELOG.md)
+- **Contribuer :** [CONTRIBUTING.md](CONTRIBUTING.md)
 - **Auteur :** Cheikh THIAM ([thiam.cheikhh01@gmail.com](mailto:thiam.cheikhh01@gmail.com))
-- **Licence :** GNU General Public License v3.0 — voir [LICENSE](LICENSE).
+- **Licence :** GNU GPL v3 — voir [LICENSE](LICENSE).

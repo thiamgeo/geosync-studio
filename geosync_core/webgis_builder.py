@@ -26,7 +26,7 @@ MAPLIBRE_VERSION = "4.7.1"
 MAPLIBRE_CSS_URL = f"https://unpkg.com/maplibre-gl@{MAPLIBRE_VERSION}/dist/maplibre-gl.css"
 MAPLIBRE_JS_URL = f"https://unpkg.com/maplibre-gl@{MAPLIBRE_VERSION}/dist/maplibre-gl.js"
 GLYPHS_URL = "https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf"
-DOCS_URL = "https://github.com/thiamsciencess/geosync-studio"
+DOCS_URL = "https://thiamsciencess.github.io/geosync-studio/"
 CF_SAFE_ASSET_BYTES = 22 * 1024 * 1024  # 22 MiB headroom below Cloudflare's 25 MiB limit
 
 

@@ -90,7 +90,7 @@ class TestWebGISBuilder(unittest.TestCase):
             self.assertIn("geosync-footer", html_txt)
             self.assertIn("© GeoSync Studio", html_txt)
             self.assertIn("btn-about-docs", html_txt)
-            self.assertIn("https://github.com/thiamsciencess/geosync-studio", html_txt)
+            self.assertIn("https://thiamsciencess.github.io/geosync-studio/", html_txt)
             app_js_txt = (built / "app.js").read_text(encoding="utf-8")
             self.assertNotIn("btn-share", app_js_txt)
             self.assertNotIn("share-modal", app_js_txt)

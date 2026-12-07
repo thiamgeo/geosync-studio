@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plugins>
+  <pyqgis_plugin name="GeoSync Studio" version="1.0.0">
+    <description><![CDATA[Publication fluide de projets QGIS vers GeoServer et GeoNode (PostGIS direct, GeoPackage, Actualisation temps réel & WebGIS interactif).]]></description>
+    <about><![CDATA[GeoSync Studio simplifie la publication QGIS vers GeoServer et GeoNode (PostGIS auto-détecté ou GeoPackage, pré-vérification intelligente, SLD 1.1 haute fidélité avec SVG/étiquettes/opacité, Live Sync temps réel, profils .geosync.json FR/EN) et génère une carte WebGIS MapLibre GL JS partageable 24h/24 (Cloudflare Pages, Aperçu Wi-Fi & QR Code).]]></about>
+    <version>1.0.0</version>
+    <qgis_minimum_version>3.28</qgis_minimum_version>
+    <qgis_maximum_version>4.99</qgis_maximum_version>
+    <homepage>https://thiamsciencess.github.io/geosync-studio/</homepage>
+    <file_name>geosync_studio.zip</file_name>
+    <icon>https://thiamsciencess.github.io/geosync-studio/logo.svg</icon>
+    <author_name>Cheikh THIAM</author_name>
+    <download_url>https://github.com/thiamsciencess/geosync-studio/releases/download/v1.0.0/geosync_studio.zip</download_url>
+    <uploaded_by>Cheikh THIAM</uploaded_by>
+    <create_date>2026-12-07T00:00:00</create_date>
+    <update_date>2026-12-07T00:00:00</update_date>
+    <experimental>False</experimental>
+    <deprecated>False</deprecated>
+    <tracker>https://github.com/thiamsciencess/geosync-studio/issues</tracker>
+    <repository>https://github.com/thiamsciencess/geosync-studio</repository>
+    <tags>geoserver,postgis,geopackage,wms,wfs,webgis,sld,publish</tags>
+  </pyqgis_plugin>
+</plugins>

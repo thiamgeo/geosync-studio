@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="gsGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1D4ED8"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#gsGrad)"/>
+  <circle cx="32" cy="32" r="17" fill="none" stroke="#FFFFFF" stroke-width="2.6" opacity="0.92"/>
+  <ellipse cx="32" cy="32" rx="8.5" ry="17" fill="none" stroke="#FFFFFF" stroke-width="2" opacity="0.85"/>
+  <line x1="15" y1="32" x2="49" y2="32" stroke="#FFFFFF" stroke-width="2" opacity="0.85"/>
+  <path d="M44 16 L51 16 L51 23" fill="none" stroke="#FEF08A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M20 48 L13 48 L13 41" fill="none" stroke="#FEF08A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

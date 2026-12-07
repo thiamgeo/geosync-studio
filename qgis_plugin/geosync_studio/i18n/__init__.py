@@ -464,6 +464,7 @@ _TRANSLATIONS_EN: dict[str, str] = {
     ),
     "ex. ma_base_sig": "e.g. my_gis_db",
     "Fermer": "Close",
+    "Ouvrir la documentation ↗": "Open Documentation ↗",
     "Ouvrir la documentation GitHub ↗": "Open GitHub Documentation ↗",
     "Publication fluide de projets QGIS vers GeoServer et GeoNode (PostGIS direct, GeoPackage, SLD 1.1 haute fidélité, Sync Auto) et partage 24h/24 de cartes WebGIS interactives MapLibre GL JS (Cloudflare Pages, Aperçu Wi-Fi & QR Code).": (
         "Seamless publishing of QGIS projects to GeoServer and GeoNode (live PostGIS, GeoPackage, high-fidelity SLD 1.1, Auto-Sync) and 24/7 sharing of interactive MapLibre GL JS WebGIS maps (Cloudflare Pages, Wi-Fi Preview & QR Code)."

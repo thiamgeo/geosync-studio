@@ -84,7 +84,7 @@ class GeoSyncDockWidget(QDockWidget):
     """Main right-docked assistant panel for GeoSync Studio."""
 
     _STEP_KEYS = ["1. Connexion", "2. Couches", "3. Publier", "4. WebGIS"]
-    DOCS_URL = "https://github.com/thiamsciencess/geosync-studio"
+    DOCS_URL = "https://thiamsciencess.github.io/geosync-studio/"
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("GeoSync Studio", parent)
@@ -522,7 +522,7 @@ class GeoSyncDockWidget(QDockWidget):
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
-        docs_btn = QPushButton(tr("Ouvrir la documentation GitHub ↗"))
+        docs_btn = QPushButton(tr("Ouvrir la documentation ↗"))
         docs_btn.setObjectName("PrimaryBtn")
         docs_btn.setFocusPolicy(QT_NO_FOCUS)
         docs_btn.setCursor(QT_POINTING_HAND)

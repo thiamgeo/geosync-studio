@@ -184,7 +184,7 @@ class WebGISProjectConfig:
     enable_geolocation: bool = True
     geoserver_base_url: str = ""
     workspace: str = ""
-    docs_url: str = "https://github.com/thiamsciencess/geosync-studio"
+    docs_url: str = "https://thiamsciencess.github.io/geosync-studio/"
 
 
 @dataclass

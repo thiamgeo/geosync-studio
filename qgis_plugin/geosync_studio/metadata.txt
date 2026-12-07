@@ -13,7 +13,7 @@ changelog=1.0.0 - Phase 4 (Release v1.0.0) : Polissage communauté QGIS, bilingu
   0.1.0 - Version initiale (Phase 1) : connexion unifiée GeoServer/PostGIS/GeoPackage, pré-vérification intelligente, publication non destructive et guide étape par étape intégré.
 tracker=https://github.com/thiamsciencess/geosync-studio/issues
 repository=https://github.com/thiamsciencess/geosync-studio
-homepage=https://github.com/thiamsciencess/geosync-studio
+homepage=https://thiamsciencess.github.io/geosync-studio/
 category=Web
 tags=geoserver,postgis,geopackage,wms,wfs,webgis,sld,publish
 icon=resources/icon.svg
