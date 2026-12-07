@@ -1,0 +1,453 @@
+"""Pure-Python SLD high-fidelity preparation, SVG packaging, hash diff, and style rollback."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import io
+import json
+import os
+import re
+import uuid
+import zipfile
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
+import xml.etree.ElementTree as ET
+
+from .postgis_inspector import sanitize_identifier
+
+_NS_SLD = "http://www.opengis.net/sld"
+_NS_SE = "http://www.opengis.net/se"
+_NS_OGC = "http://www.opengis.net/ogc"
+_NS_XLINK = "http://www.w3.org/1999/xlink"
+
+ET.register_namespace("", _NS_SLD)
+ET.register_namespace("se", _NS_SE)
+ET.register_namespace("ogc", _NS_OGC)
+ET.register_namespace("xlink", _NS_XLINK)
+
+_PARAM_PATTERN = re.compile(
+    r"param\(\s*([a-zA-Z0-9_-]+)\s*\)(?:\s+([^\s\"';<>]+))?"
+)
+
+
+@dataclass
+class PreparedStyle:
+    """Normalized SLD style with embedded SVG assets and deterministic SHA-256 hash."""
+
+    style_name: str
+    sld_xml: str
+    sld_version: str
+    style_hash: str
+    svg_assets: dict[str, bytes] = field(default_factory=dict)
+    has_labels: bool = False
+    warnings: list[str] = field(default_factory=list)
+
+
+@dataclass
+class StyleRevision:
+    """Persisted snapshot of a published style for 1-click rollback."""
+
+    revision_id: str
+    timestamp: str
+    style_hash: str
+    sld_xml: str
+    sld_version: str
+    svg_assets: dict[str, bytes] = field(default_factory=dict)
+    note: str = ""
+
+
+class StyleEngine:
+    """Prepares QGIS SLD exports for GeoServer (SVG ZIP, opacity, labels, hash diff)."""
+
+    @staticmethod
+    def _local_tag(tag: str) -> str:
+        return tag.split("}", 1)[-1] if "}" in tag else tag
+
+    @staticmethod
+    def _parse_svg_href(href: str) -> tuple[str, dict[str, str]]:
+        raw = (href or "").strip()
+        if not raw:
+            return "", {}
+
+        query_part = ""
+        path_part = raw
+        if "?" in raw:
+            path_part, query_part = raw.split("?", 1)
+
+        if path_part.lower().startswith("file://"):
+            parsed = urlparse(path_part)
+            path_part = unquote(parsed.path)
+            # Windows file:///C:/... leaves leading slash
+            if len(path_part) >= 3 and path_part[0] == "/" and path_part[2] == ":":
+                path_part = path_part[1:]
+        else:
+            path_part = unquote(path_part)
+
+        params: dict[str, str] = {}
+        if query_part:
+            for key, vals in parse_qs(query_part, keep_blank_values=False).items():
+                if vals:
+                    params[key] = vals[0]
+        return path_part, params
+
+    @staticmethod
+    def _resolve_svg_file(path_part: str, svg_search_paths: list[str] | None) -> Path | None:
+        if not path_part:
+            return None
+        norm = path_part.replace("\\", os.sep).replace("/", os.sep)
+        direct = Path(norm)
+        if direct.is_file():
+            return direct
+
+        rel_clean = path_part.lstrip("/\\")
+        for base in svg_search_paths or []:
+            candidate = Path(base) / rel_clean
+            if candidate.is_file():
+                return candidate
+        return None
+
+    @staticmethod
+    def _apply_svg_params(svg_text: str, params: dict[str, str]) -> str:
+        """Replace QGIS parametric placeholders `param(fill)` etc. inside SVG markup."""
+        if not params and "param(" not in svg_text:
+            return svg_text
+
+        defaults = {
+            "fill": "#000000",
+            "fill-opacity": "1",
+            "outline": "#000000",
+            "outline-opacity": "1",
+            "outline-width": "1",
+        }
+
+        def _replace(match: re.Match[str]) -> str:
+            key = match.group(1)
+            inline_default = match.group(2)
+            if key in params:
+                return params[key]
+            if inline_default:
+                return inline_default
+            return defaults.get(key, "")
+
+        return _PARAM_PATTERN.sub(_replace, svg_text)
+
+    @staticmethod
+    def _unique_svg_filename(src_path: Path, params: dict[str, str], used_names: set[str]) -> str:
+        stem = sanitize_identifier(src_path.stem, fallback="symbol")
+        if params:
+            param_sig = hashlib.sha1(
+                json.dumps(params, sort_keys=True).encode("utf-8")
+            ).hexdigest()[:6]
+            candidate = f"{stem}_{param_sig}.svg"
+        else:
+            candidate = f"{stem}.svg"
+        idx = 2
+        while candidate in used_names:
+            candidate = f"{stem}_{idx}.svg"
+            idx += 1
+        used_names.add(candidate)
+        return candidate
+
+    def _apply_layer_opacity(self, root: ET.Element, opacity: float) -> None:
+        factor = max(0.0, min(1.0, float(opacity)))
+        if factor >= 0.999:
+            return
+
+        for elem in root.iter():
+            tag = self._local_tag(elem.tag)
+            if tag not in ("Fill", "Stroke"):
+                continue
+
+            ns = elem.tag.split("}", 1)[0][1:] if "}" in elem.tag else _NS_SE
+            param_tag = f"{{{ns}}}SvgParameter" if ns == _NS_SE else f"{{{ns}}}CssParameter"
+            target_param = "fill-opacity" if tag == "Fill" else "stroke-opacity"
+
+            found = False
+            for child in list(elem):
+                if self._local_tag(child.tag) in ("SvgParameter", "CssParameter"):
+                    if child.attrib.get("name") == target_param:
+                        try:
+                            cur = float((child.text or "1").strip())
+                        except ValueError:
+                            cur = 1.0
+                        child.text = f"{round(cur * factor, 4):g}"
+                        found = True
+            if not found:
+                new_param = ET.SubElement(elem, param_tag, {"name": target_param})
+                new_param.text = f"{round(factor, 4):g}"
+
+    def _enhance_label_vendor_options(self, root: ET.Element) -> None:
+        """Inject GeoServer label deduplication VendorOptions inside TextSymbolizers when absent."""
+        defaults = (
+            ("partials", "false"),
+            ("group", "yes"),
+            ("labelAllGroup", "false"),
+        )
+        for ts in root.iter():
+            if self._local_tag(ts.tag) != "TextSymbolizer":
+                continue
+            ns = ts.tag.split("}", 1)[0][1:] if "}" in ts.tag else _NS_SE
+            vo_tag = f"{{{ns}}}VendorOption" if ns else "VendorOption"
+            existing = {
+                ch.attrib.get("name", "")
+                for ch in list(ts)
+                if self._local_tag(ch.tag) == "VendorOption"
+            }
+            for opt_name, opt_val in defaults:
+                if opt_name not in existing:
+                    el = ET.SubElement(ts, vo_tag, {"name": opt_name})
+                    el.text = opt_val
+
+    def prepare_sld(
+        self,
+        raw_sld_xml: str,
+        published_name: str,
+        sld_version: str = "1.1.0",
+        layer_opacity: float = 1.0,
+        svg_search_paths: list[str] | None = None,
+    ) -> PreparedStyle:
+        """Normalize SLD XML, embed local parametric SVGs, apply opacity, and compute hash."""
+        style_name = f"{sanitize_identifier(published_name)}_style"
+        warnings: list[str] = []
+
+        if not raw_sld_xml or not raw_sld_xml.strip():
+            empty_hash = hashlib.sha256(b"").hexdigest()
+            return PreparedStyle(
+                style_name=style_name,
+                sld_xml="",
+                sld_version=sld_version,
+                style_hash=empty_hash,
+            )
+
+        try:
+            root = ET.fromstring(raw_sld_xml)
+        except ET.ParseError as exc:
+            warnings.append(f"SLD XML non parseable ({exc}) ; envoi brut conservé.")
+            raw_hash = hashlib.sha256(raw_sld_xml.encode("utf-8")).hexdigest()
+            return PreparedStyle(
+                style_name=style_name,
+                sld_xml=raw_sld_xml,
+                sld_version=sld_version,
+                style_hash=raw_hash,
+                has_labels=("TextSymbolizer" in raw_sld_xml),
+                warnings=warnings,
+            )
+
+        # Update NamedLayer Name to match published_name
+        pub_id = sanitize_identifier(published_name)
+        for named_layer in root.iter():
+            if self._local_tag(named_layer.tag) == "NamedLayer":
+                for child in named_layer:
+                    if self._local_tag(child.tag) == "Name":
+                        child.text = pub_id
+                        break
+
+        # Resolve and embed local SVGs inside Graphic elements
+        svg_assets: dict[str, bytes] = {}
+        used_names: set[str] = set()
+        xlink_href_attr = f"{{{_NS_XLINK}}}href"
+
+        for parent_elem in root.iter():
+            if self._local_tag(parent_elem.tag) != "Graphic":
+                continue
+
+            ext_graphics = [
+                ch for ch in list(parent_elem) if self._local_tag(ch.tag) == "ExternalGraphic"
+            ]
+            if not ext_graphics:
+                continue
+
+            embedded_one = False
+            for eg in ext_graphics:
+                online = next(
+                    (c for c in eg if self._local_tag(c.tag) == "OnlineResource"),
+                    None,
+                )
+                if online is None:
+                    continue
+                href = online.attrib.get(xlink_href_attr) or online.attrib.get("href") or ""
+                if ".svg" not in href.lower():
+                    continue
+
+                if embedded_one:
+                    # Remove redundant fallback ExternalGraphic once primary SVG is embedded
+                    parent_elem.remove(eg)
+                    continue
+
+                path_part, params = self._parse_svg_href(href)
+                svg_file = self._resolve_svg_file(path_part, svg_search_paths)
+                if svg_file is None:
+                    warnings.append(f"Icône SVG introuvable localement : {path_part}")
+                    continue
+
+                try:
+                    raw_svg = svg_file.read_text(encoding="utf-8", errors="replace")
+                    resolved_svg = self._apply_svg_params(raw_svg, params)
+                    asset_name = self._unique_svg_filename(svg_file, params, used_names)
+                    svg_assets[asset_name] = resolved_svg.encode("utf-8")
+                    if xlink_href_attr in online.attrib:
+                        online.attrib[xlink_href_attr] = asset_name
+                    else:
+                        online.attrib["href"] = asset_name
+                    embedded_one = True
+                except OSError as exc:
+                    warnings.append(f"Lecture SVG impossible ({svg_file}) : {exc}")
+
+        # Apply global layer opacity if < 1.0 and clean GeoServer label deduplication options
+        self._apply_layer_opacity(root, layer_opacity)
+        self._enhance_label_vendor_options(root)
+
+        has_labels = any(self._local_tag(el.tag) == "TextSymbolizer" for el in root.iter())
+        normalized_xml = ET.tostring(root, encoding="unicode")
+        if not normalized_xml.lstrip().startswith("<?xml"):
+            normalized_xml = '<?xml version="1.0" encoding="UTF-8"?>\n' + normalized_xml
+
+        # Deterministic SHA-256 hash covering XML + embedded SVG assets + SLD version
+        hasher = hashlib.sha256()
+        hasher.update(sld_version.encode("utf-8"))
+        hasher.update(b"\x00")
+        hasher.update(normalized_xml.encode("utf-8"))
+        for fname in sorted(svg_assets):
+            hasher.update(b"\x00")
+            hasher.update(fname.encode("utf-8"))
+            hasher.update(b":")
+            hasher.update(svg_assets[fname])
+
+        return PreparedStyle(
+            style_name=style_name,
+            sld_xml=normalized_xml,
+            sld_version=sld_version,
+            style_hash=hasher.hexdigest(),
+            svg_assets=svg_assets,
+            has_labels=has_labels,
+            warnings=warnings,
+        )
+
+    @staticmethod
+    def build_style_zip(
+        style_name: str,
+        sld_xml: str,
+        svg_assets: dict[str, bytes] | None = None,
+    ) -> bytes:
+        """Build an in-memory GeoServer style ZIP containing the SLD and SVG icons."""
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr(f"{style_name}.sld", sld_xml.encode("utf-8"))
+            for fname, payload in sorted((svg_assets or {}).items()):
+                zf.writestr(fname, payload)
+        return buf.getvalue()
+
+
+class StyleHistoryStore:
+    """Persists the last N SLD revisions per (workspace, layer) for 1-click rollback."""
+
+    def __init__(self, storage_dir: str | Path, max_revisions: int = 5) -> None:
+        self.storage_dir = Path(storage_dir)
+        self.max_revisions = max(1, int(max_revisions))
+
+    def _history_file(self, workspace: str, layer_name: str) -> Path:
+        ws_id = sanitize_identifier(workspace, "default")
+        lyr_id = sanitize_identifier(layer_name, "layer")
+        return self.storage_dir / ws_id / f"{lyr_id}.json"
+
+    def _load_raw(self, workspace: str, layer_name: str) -> list[StyleRevision]:
+        path = self._history_file(workspace, layer_name)
+        if not path.is_file():
+            return []
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            return []
+        revisions: list[StyleRevision] = []
+        for item in data if isinstance(data, list) else []:
+            assets: dict[str, bytes] = {}
+            for k, v in (item.get("svg_assets_b64") or {}).items():
+                try:
+                    assets[str(k)] = base64.b64decode(v.encode("ascii"))
+                except Exception:
+                    continue
+            revisions.append(
+                StyleRevision(
+                    revision_id=str(item.get("revision_id", "")),
+                    timestamp=str(item.get("timestamp", "")),
+                    style_hash=str(item.get("style_hash", "")),
+                    sld_xml=str(item.get("sld_xml", "")),
+                    sld_version=str(item.get("sld_version", "1.1.0")),
+                    svg_assets=assets,
+                    note=str(item.get("note", "")),
+                )
+            )
+        return revisions
+
+    def _save_raw(self, workspace: str, layer_name: str, revisions: list[StyleRevision]) -> None:
+        path = self._history_file(workspace, layer_name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        serialized = []
+        for rev in revisions[: self.max_revisions]:
+            serialized.append(
+                {
+                    "revision_id": rev.revision_id,
+                    "timestamp": rev.timestamp,
+                    "style_hash": rev.style_hash,
+                    "sld_xml": rev.sld_xml,
+                    "sld_version": rev.sld_version,
+                    "svg_assets_b64": {
+                        k: base64.b64encode(v).decode("ascii")
+                        for k, v in rev.svg_assets.items()
+                    },
+                    "note": rev.note,
+                }
+            )
+        path.write_text(json.dumps(serialized, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def record(
+        self,
+        workspace: str,
+        layer_name: str,
+        prepared: PreparedStyle,
+        note: str = "",
+    ) -> StyleRevision:
+        """Record a new style revision (deduplicates consecutive identical hashes)."""
+        existing = self._load_raw(workspace, layer_name)
+        if existing and existing[0].style_hash == prepared.style_hash:
+            return existing[0]
+
+        rev = StyleRevision(
+            revision_id=uuid.uuid4().hex[:12],
+            timestamp=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            style_hash=prepared.style_hash,
+            sld_xml=prepared.sld_xml,
+            sld_version=prepared.sld_version,
+            svg_assets=dict(prepared.svg_assets),
+            note=note,
+        )
+        updated = [rev, *existing][: self.max_revisions]
+        self._save_raw(workspace, layer_name, updated)
+        return rev
+
+    def list_revisions(self, workspace: str, layer_name: str) -> list[StyleRevision]:
+        """Return revisions newest-first."""
+        return self._load_raw(workspace, layer_name)
+
+    def get_revision(
+        self,
+        workspace: str,
+        layer_name: str,
+        revision_id: str,
+    ) -> StyleRevision | None:
+        for rev in self._load_raw(workspace, layer_name):
+            if rev.revision_id == revision_id:
+                return rev
+        return None
+
+    def get_latest_hash(self, workspace: str, layer_name: str) -> str:
+        revs = self._load_raw(workspace, layer_name)
+        return revs[0].style_hash if revs else ""
+
+    def clear_layer(self, workspace: str, layer_name: str) -> None:
+        path = self._history_file(workspace, layer_name)
+        if path.is_file():
+            path.unlink()

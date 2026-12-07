@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  core-tests-and-package:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.12"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install pure-Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests
+
+      - name: Syntax & bytecode check (strict SyntaxWarning)
+        run: |
+          python -W error::SyntaxWarning -m compileall -q geosync_core qgis_plugin
+
+      - name: Run pure-Python core test suite
+        run: |
+          python -m unittest \
+            tests.test_cloudflare_deployer \
+            tests.test_diagnostics \
+            tests.test_geonode_client \
+            tests.test_geoserver_client \
+            tests.test_postgis_inspector \
+            tests.test_profile_io \
+            tests.test_qr_generator \
+            tests.test_style_engine \
+            tests.test_sync_manager \
+            tests.test_webgis_builder \
+            tests.test_webgis_server -v
+
+      - name: Build and validate QGIS plugin ZIP
+        run: |
+          python scripts/package_plugin.py
+
+      - name: Verify ZIP is completely self-contained
+        run: |
+          python -c "import tempfile, zipfile, sys; tmp=tempfile.mkdtemp(); zipfile.ZipFile('dist/geosync_studio.zip').extractall(tmp); sys.path.insert(0, tmp + '/geosync_studio'); import geosync_core; assert geosync_core.__version__ == '1.0.0'"

@@ -1,0 +1,401 @@
+"""Unit tests for geosync_core.webgis_builder."""
+
+from __future__ import annotations
+
+import gzip
+import json
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from geosync_core.models import WebGISLayerConfig, WebGISProjectConfig
+from geosync_core.webgis_builder import WebGISBuilder
+
+
+class TestWebGISBuilder(unittest.TestCase):
+    def test_build_standalone_bundle_copies_geojson_and_writes_assets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            src_gj = tmp / "sample_pts.geojson"
+            src_gj.write_text(
+                json.dumps(
+                    {
+                        "type": "FeatureCollection",
+                        "features": [
+                            {
+                                "type": "Feature",
+                                "geometry": {"type": "Point", "coordinates": [-17.44, 14.69]},
+                                "properties": {"nom": "Hopital Principal", "type": "CHU"},
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            out_dir = tmp / "dist"
+            cfg = WebGISProjectConfig(
+                title="Atlas Sante Dakar",
+                subtitle="1 couche",
+                mode="standalone",
+                default_basemap="positron",
+                bounds=[-17.5, 14.6, -17.3, 14.8],
+                layers=[
+                    WebGISLayerConfig(
+                        id="l1",
+                        name="Hopitaux Dakar",
+                        published_name="Hopitaux Dakar",
+                        mode="geojson",
+                        geometry_type="point",
+                        group_path=["Sante"],
+                        bounds=[-17.5, 14.6, -17.3, 14.8],
+                        style={
+                            "renderer": "categorized",
+                            "field": "type",
+                            "categories": [
+                                {"value": "CHU", "label": "CHU", "symbol": {"fill_color": "#EF4444"}}
+                            ],
+                            "labels": {"enabled": True, "field": "nom", "size": 12},
+                        },
+                        fields=["nom", "type"],
+                    )
+                ],
+                enable_live_reload=False,
+            )
+
+            builder = WebGISBuilder()
+            built = builder.build(cfg, out_dir, geojson_sources={"hopitaux_dakar": src_gj})
+
+            self.assertTrue((built / "index.html").is_file())
+            self.assertTrue((built / "style.css").is_file())
+            self.assertTrue((built / "app.js").is_file())
+            self.assertTrue((built / "config.js").is_file())
+            self.assertTrue((built / ".nojekyll").is_file())
+            self.assertTrue((built / "data" / "hopitaux_dakar.geojson").is_file())
+            self.assertTrue((built / "data" / "hopitaux_dakar.js").is_file())
+
+            html_txt = (built / "index.html").read_text(encoding="utf-8")
+            self.assertIn("maplibre-gl", html_txt)
+            self.assertIn("Atlas Sante Dakar", html_txt)
+            self.assertIn('<script src="config.js"></script>', html_txt)
+            self.assertIn('<script src="data/hopitaux_dakar.js"></script>', html_txt)
+            self.assertNotIn("btn-share", html_txt)
+            self.assertNotIn("share-modal", html_txt)
+            self.assertIn("geosync-footer", html_txt)
+            self.assertIn("© GeoSync Studio", html_txt)
+            self.assertIn("btn-about-docs", html_txt)
+            self.assertIn("https://github.com/thiamsciencess/geosync-studio", html_txt)
+            app_js_txt = (built / "app.js").read_text(encoding="utf-8")
+            self.assertNotIn("btn-share", app_js_txt)
+            self.assertNotIn("share-modal", app_js_txt)
+
+            cfg_js = (built / "config.js").read_text(encoding="utf-8")
+            self.assertTrue(cfg_js.startswith("window.__GEOSYNC_CONFIG__ = "))
+            data_js = (built / "data" / "hopitaux_dakar.js").read_text(encoding="utf-8")
+            self.assertIn('window.__GEOSYNC_DATA__["hopitaux_dakar"]', data_js)
+
+            parsed_cfg = json.loads((built / "config.json").read_text(encoding="utf-8"))
+            self.assertEqual(parsed_cfg["mode"], "standalone")
+            self.assertEqual(parsed_cfg["layers"][0]["data_url"], "data/hopitaux_dakar.geojson")
+            self.assertEqual(parsed_cfg["layers"][0]["style"]["renderer"], "categorized")
+            self.assertIn("glyphs_url", parsed_cfg)
+
+    def test_build_geoserver_mode_enables_live_reload_and_wms_urls(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            cfg = WebGISProjectConfig(
+                title="Projet GeoServer",
+                mode="geoserver",
+                enable_live_reload=True,
+                geoserver_base_url="http://localhost:8083/geoserver",
+                workspace="ws_demo",
+                layers=[
+                    WebGISLayerConfig(
+                        id="l2",
+                        name="Regions",
+                        published_name="regions",
+                        mode="wms",
+                        geometry_type="polygon",
+                        wms_url="geoserver/ws_demo/wms",
+                        wms_layer="ws_demo:regions",
+                        legend_url="geoserver/ws_demo/wms?REQUEST=GetLegendGraphic&LAYER=ws_demo:regions",
+                    )
+                ],
+            )
+            out_dir = WebGISBuilder().build(cfg, tmp_dir)
+            parsed = json.loads((out_dir / "config.json").read_text(encoding="utf-8"))
+            self.assertTrue(parsed["enable_live_reload"])
+            self.assertEqual(parsed["layers"][0]["mode"], "wms")
+            self.assertEqual(parsed["layers"][0]["wms_layer"], "ws_demo:regions")
+
+    def test_build_in_place_geojson_source_does_not_fail_on_windows(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            out_dir = Path(tmp_dir)
+            data_dir = out_dir / "data"
+            data_dir.mkdir(parents=True, exist_ok=True)
+            in_place_gj = data_dir / "parcelles.geojson"
+            in_place_gj.write_text('{"type":"FeatureCollection","features":[]}', encoding="utf-8")
+
+            cfg = WebGISProjectConfig(
+                title="Test InPlace",
+                mode="standalone",
+                layers=[
+                    WebGISLayerConfig(
+                        id="p1",
+                        name="Parcelles",
+                        published_name="parcelles",
+                        mode="geojson",
+                        geometry_type="polygon",
+                    )
+                ],
+            )
+            built = WebGISBuilder().build(cfg, out_dir, geojson_sources={"parcelles": in_place_gj})
+            self.assertTrue((built / "data" / "parcelles.geojson").is_file())
+
+    def test_build_purges_stale_geojson_files_from_data_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            out_dir = Path(tmp_dir)
+            data_dir = out_dir / "data"
+            data_dir.mkdir(parents=True, exist_ok=True)
+            stale_gj = data_dir / "classification_2020.geojson"
+            stale_gj.write_text('{"type":"FeatureCollection","features":[]}', encoding="utf-8")
+            active_gj = data_dir / "ecoles.geojson"
+            active_gj.write_text('{"type":"FeatureCollection","features":[]}', encoding="utf-8")
+
+            cfg = WebGISProjectConfig(
+                title="Test Purge",
+                mode="standalone",
+                layers=[
+                    WebGISLayerConfig(
+                        id="e1",
+                        name="Ecoles",
+                        published_name="ecoles",
+                        mode="geojson",
+                        geometry_type="point",
+                    )
+                ],
+            )
+            WebGISBuilder().build(cfg, out_dir, geojson_sources={"ecoles": active_gj})
+            self.assertTrue(active_gj.is_file())
+            self.assertTrue((data_dir / "ecoles.js").is_file())
+            self.assertFalse(stale_gj.exists())
+
+            # Lean deploy (embed_offline_js=False) omits and removes data/*.js
+            WebGISBuilder().build(
+                cfg,
+                out_dir,
+                geojson_sources={"ecoles": active_gj},
+                embed_offline_js=False,
+            )
+            self.assertTrue(active_gj.is_file())
+            self.assertFalse((data_dir / "ecoles.js").exists())
+
+    def test_basemaps_zero_api_key_responsive_css_and_single_polygon_labels(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            cfg = WebGISProjectConfig(title="Responsive & Labels", mode="standalone")
+            out_dir = WebGISBuilder().build(cfg, tmp_dir)
+
+            app_js = (out_dir / "app.js").read_text(encoding="utf-8")
+            self.assertNotIn("cartocdn.com", app_js)
+            self.assertNotIn("tile.openstreetmap.fr/osmfr", app_js)
+            self.assertIn("https://tile.openstreetmap.org/{z}/{x}/{y}.png", app_js)
+            self.assertIn("https://tile.openstreetmap.de/{z}/{x}/{y}.png", app_js)
+            self.assertIn("World_Street_Map", app_js)
+            self.assertIn("World_Light_Gray_Base", app_js)
+            self.assertIn("World_Dark_Gray_Base", app_js)
+            self.assertIn("World_Topo_Map", app_js)
+            self.assertIn("World_Imagery", app_js)
+            self.assertIn("Noto Sans Regular", app_js)
+            self.assertIn("buildPolygonLabelPoints", app_js)
+            self.assertIn("window.__GEOSYNC_CONFIG__", app_js)
+            self.assertIn("window.__GEOSYNC_DATA__", app_js)
+            self.assertIn("config.json?_v=", app_js)
+            self.assertIn("Number(config.build_version)", app_js)
+            self.assertIn("window.location.reload()", app_js)
+            self.assertIn("map.loaded() || map.isStyleLoaded()", app_js)
+            self.assertIn("loadGeoJsonLayersProgressively", app_js)
+            self.assertIn("setLayerStatus", app_js)
+
+            parsed_cfg = json.loads((out_dir / "config.json").read_text(encoding="utf-8"))
+            self.assertTrue(parsed_cfg.get("build_version"))
+
+            css = (out_dir / "style.css").read_text(encoding="utf-8")
+            self.assertIn("100dvh", css)
+            self.assertIn("@media (max-width: 768px)", css)
+            self.assertIn(".mobile-search-bar", css)
+
+            html_txt = (out_dir / "index.html").read_text(encoding="utf-8")
+            self.assertIn("style.css?v=", html_txt)
+            self.assertIn("app.js?v=", html_txt)
+            self.assertIn("basemap-select-mobile", html_txt)
+            self.assertIn("btn-mobile-search-toggle", html_txt)
+            self.assertIn("sidebar-backdrop", html_txt)
+            self.assertIn("strict-origin-when-cross-origin", html_txt)
+
+    def test_export_zip_packages_complete_offline_bundle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            src_gj = tmp / "parcelles.geojson"
+            src_gj.write_text('{"type":"FeatureCollection","features":[]}', encoding="utf-8")
+            cfg = WebGISProjectConfig(
+                title="ZIP Export",
+                mode="standalone",
+                layers=[
+                    WebGISLayerConfig(
+                        id="p1",
+                        name="Parcelles",
+                        published_name="parcelles",
+                        mode="geojson",
+                        geometry_type="polygon",
+                    )
+                ],
+            )
+            out_zip = WebGISBuilder().export_zip(
+                cfg,
+                tmp / "export" / "carte_autonome.zip",
+                geojson_sources={"parcelles": src_gj},
+            )
+            self.assertTrue(out_zip.is_file())
+            with zipfile.ZipFile(out_zip, "r") as zf:
+                names = set(zf.namelist())
+            for expected in (
+                "index.html",
+                "style.css",
+                "app.js",
+                "config.json",
+                "config.js",
+                ".nojekyll",
+                "data/parcelles.geojson",
+                "data/parcelles.js",
+            ):
+                self.assertIn(expected, names)
+
+    def test_large_geojson_compresses_and_shards_under_max_asset_bytes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            features = [
+                {
+                    "type": "Feature",
+                    "geometry": {
+                        "type": "Polygon",
+                        "coordinates": [
+                            [
+                                [-17.4 + i * 0.001, 14.6],
+                                [-17.39 + i * 0.001, 14.6],
+                                [-17.39 + i * 0.001, 14.61],
+                                [-17.4 + i * 0.001, 14.61],
+                                [-17.4 + i * 0.001, 14.6],
+                            ]
+                        ],
+                    },
+                    "properties": {"id": i, "classe": f"Zone_Classification_{i}_detail_attribute_value"},
+                }
+                for i in range(600)
+            ]
+            src_gj = tmp / "classification_2020.geojson"
+            src_gj.write_text(
+                json.dumps({"type": "FeatureCollection", "features": features}),
+                encoding="utf-8",
+            )
+            raw_size = src_gj.stat().st_size
+
+            # 1. Single-file gzip compression when gzipped fits below limit
+            single_dir = tmp / "single_gz"
+            cfg = WebGISProjectConfig(
+                title="Compression Simple",
+                mode="standalone",
+                layers=[
+                    WebGISLayerConfig(
+                        id="c1",
+                        name="classification_2020",
+                        published_name="classification_2020",
+                        mode="geojson",
+                        geometry_type="polygon",
+                    )
+                ],
+            )
+            WebGISBuilder().build(
+                cfg,
+                single_dir,
+                geojson_sources={"classification_2020": src_gj},
+                embed_offline_js=False,
+                max_asset_bytes=raw_size - 1024,
+            )
+            self.assertFalse((single_dir / "data" / "classification_2020.geojson").exists())
+            gz_single = single_dir / "data" / "classification_2020.geojson.gz"
+            self.assertTrue(gz_single.is_file())
+            self.assertLessEqual(gz_single.stat().st_size, raw_size - 1024)
+
+            # 2. Multi-part gzip sharding when even single gzip exceeds max_asset_bytes
+            shard_dir = tmp / "sharded_gz"
+            max_part = 2500
+            WebGISBuilder().build(
+                cfg,
+                shard_dir,
+                geojson_sources={"classification_2020": src_gj},
+                embed_offline_js=False,
+                max_asset_bytes=max_part,
+            )
+            self.assertFalse((shard_dir / "data" / "classification_2020.geojson").exists())
+            parsed_cfg = json.loads((shard_dir / "config.json").read_text(encoding="utf-8"))
+            urls = parsed_cfg["layers"][0]["data_urls"]
+            self.assertGreater(len(urls), 1)
+
+            recovered = []
+            for rel_u in urls:
+                part_file = shard_dir / rel_u
+                self.assertTrue(part_file.is_file())
+                self.assertLessEqual(part_file.stat().st_size, max_part)
+                fc_part = json.loads(gzip.decompress(part_file.read_bytes()).decode("utf-8"))
+                recovered.extend(fc_part["features"])
+            self.assertEqual(len(recovered), len(features))
+            self.assertEqual(recovered[0]["properties"]["id"], 0)
+            self.assertEqual(recovered[-1]["properties"]["id"], 599)
+
+            app_js = (shard_dir / "app.js").read_text(encoding="utf-8")
+            self.assertIn('DecompressionStream("gzip")', app_js)
+            self.assertIn("legend-toggle-btn", app_js)
+            self.assertIn("refreshCoordsBar", app_js)
+            self.assertIn("applyLayerOrder", app_js)
+            self.assertIn("moveLayerInOrder", app_js)
+            self.assertIn("map.moveLayer", app_js)
+            self.assertIn("computeWmsViewport", app_js)
+            self.assertIn("updateImage", app_js)
+            self.assertIn('type: "image"', app_js)
+
+            html_txt = (shard_dir / "index.html").read_text(encoding="utf-8")
+            self.assertIn("loading-bar", html_txt)
+            self.assertIn("sidebar-subbar", html_txt)
+            self.assertIn("<svg", html_txt)
+
+            css_txt = (shard_dir / "style.css").read_text(encoding="utf-8")
+            self.assertIn("backdrop-filter", css_txt)
+            self.assertIn("white-space: nowrap", css_txt)
+            self.assertIn(".layer-drag-handle", css_txt)
+            self.assertIn(".layer-order-btn", css_txt)
+
+            # 3. Deterministic gzip (mtime=0): two identical builds yield byte-for-byte identical shards
+            shard_dir_2 = tmp / "sharded_gz_2"
+            src_gj_2 = tmp / "classification_2020_copy.geojson"
+            src_gj_2.write_text(src_gj.read_text(encoding="utf-8"), encoding="utf-8")
+            WebGISBuilder().build(
+                cfg,
+                shard_dir_2,
+                geojson_sources={"classification_2020": src_gj_2},
+                embed_offline_js=False,
+                max_asset_bytes=max_part,
+            )
+            for rel_u in urls:
+                self.assertEqual(
+                    (shard_dir / rel_u).read_bytes(),
+                    (shard_dir_2 / rel_u).read_bytes(),
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()

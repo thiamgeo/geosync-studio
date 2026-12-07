@@ -1,0 +1,22 @@
+[general]
+name=GeoSync Studio
+qgisMinimumVersion=3.28
+qgisMaximumVersion=4.99
+description=Publication fluide de projets QGIS vers GeoServer (PostGIS direct, GeoPackage, Actualisation temps réel & WebGIS interactif).
+version=1.0.0
+author=Cheikh THIAM
+email=thiam.cheikhh01@gmail.com
+about=GeoSync Studio simplifie la publication QGIS vers GeoServer et GeoNode (PostGIS auto-détecté ou GeoPackage, pré-vérification intelligente, SLD 1.1 haute fidélité avec SVG/étiquettes/opacité, Live Sync temps réel, profils .geosync.json FR/EN) et génère une carte WebGIS MapLibre GL JS partageable 24h/24 (Cloudflare Pages, Aperçu Wi-Fi & QR Code).
+changelog=1.0.0 - Phase 4 (Release v1.0.0) : Polissage communauté QGIS, bilingue FR/EN, compatibilité Qt5/Qt6, export/import de profils d'équipe (.geosync.json sans mot de passe), connecteur GeoNode (API v2), validation du package ZIP et workflow CI GitHub Actions.
+  0.3.0 - Phase 3 : Carte WebGIS interactive MapLibre GL JS (légende, popups, recherche, mesures, fonds de carte), mode Publier en ligne 24h/24 vers Cloudflare Pages (sans GeoServer requis), Aperçu local & Wi-Fi avec proxy WMS/WFS sans CORS, synchro SSE temps réel et QR Code SVG intégré.
+  0.2.0 - Phase 2 : Symbologie haute fidélité (SLD 1.1, icônes SVG embarquées en ZIP, opacité, étiquettes), bouton Actualiser par diff SHA-256, Sync Auto temps réel (debounce 1,8s), purge GWC et historique/rollback 5 versions.
+  0.1.0 - Version initiale (Phase 1) : connexion unifiée GeoServer/PostGIS/GeoPackage, pré-vérification intelligente, publication non destructive et guide étape par étape intégré.
+tracker=https://github.com/thiamsciencess/geosync-studio/issues
+repository=https://github.com/thiamsciencess/geosync-studio
+homepage=https://github.com/thiamsciencess/geosync-studio
+category=Web
+tags=geoserver,postgis,geopackage,wms,wfs,webgis,sld,publish
+icon=resources/icon.svg
+experimental=False
+deprecated=False
+supportsQt6=True

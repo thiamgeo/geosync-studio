@@ -1,0 +1,132 @@
+"""Unit tests for geosync_core.style_engine (SVG ZIP, opacity, hash, rollback)."""
+
+from __future__ import annotations
+
+import io
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from geosync_core.style_engine import StyleEngine, StyleHistoryStore
+
+
+class TestStyleEngine(unittest.TestCase):
+    def test_prepare_sld_embeds_parametric_svg_applies_opacity_and_detects_labels(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            svg_path = Path(tmp_dir) / "hopital.svg"
+            svg_path.write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">'
+                '<circle cx="8" cy="8" r="6" fill="param(fill) #000" stroke="param(outline)"/>'
+                "</svg>",
+                encoding="utf-8",
+            )
+            raw_sld = f"""<?xml version="1.0" encoding="UTF-8"?>
+<StyledLayerDescriptor xmlns="http://www.opengis.net/sld" xmlns:se="http://www.opengis.net/se" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1.0">
+  <NamedLayer>
+    <se:Name>OldName</se:Name>
+    <UserStyle>
+      <se:FeatureTypeStyle>
+        <se:Rule>
+          <se:PointSymbolizer>
+            <se:Graphic>
+              <se:ExternalGraphic>
+                <se:OnlineResource xlink:href="{svg_path.as_posix()}?fill=%231d4ed8&amp;outline=%23ffffff" xlink:type="simple"/>
+                <se:Format>image/svg+xml</se:Format>
+              </se:ExternalGraphic>
+              <se:ExternalGraphic>
+                <se:OnlineResource xlink:href="hopital.svg" xlink:type="simple"/>
+                <se:Format>image/svg+xml</se:Format>
+              </se:ExternalGraphic>
+              <se:Mark>
+                <se:Fill>
+                  <se:SvgParameter name="fill">#1d4ed8</se:SvgParameter>
+                </se:Fill>
+                <se:Stroke>
+                  <se:SvgParameter name="stroke">#ffffff</se:SvgParameter>
+                  <se:SvgParameter name="stroke-opacity">1</se:SvgParameter>
+                </se:Stroke>
+              </se:Mark>
+            </se:Graphic>
+          </se:PointSymbolizer>
+          <se:TextSymbolizer>
+            <se:Label>nom</se:Label>
+          </se:TextSymbolizer>
+        </se:Rule>
+      </se:FeatureTypeStyle>
+    </UserStyle>
+  </NamedLayer>
+</StyledLayerDescriptor>"""
+
+            engine = StyleEngine()
+            prep1 = engine.prepare_sld(
+                raw_sld_xml=raw_sld,
+                published_name="Structures Santé",
+                sld_version="1.1.0",
+                layer_opacity=0.5,
+            )
+            prep2 = engine.prepare_sld(
+                raw_sld_xml=raw_sld,
+                published_name="Structures Santé",
+                sld_version="1.1.0",
+                layer_opacity=0.5,
+            )
+
+            self.assertTrue(prep1.has_labels)
+            self.assertEqual(prep1.style_hash, prep2.style_hash)
+            self.assertEqual(len(prep1.svg_assets), 1)
+            asset_name, asset_bytes = next(iter(prep1.svg_assets.items()))
+            svg_text = asset_bytes.decode("utf-8")
+            self.assertIn('fill="#1d4ed8"', svg_text)
+            self.assertIn('stroke="#ffffff"', svg_text)
+            self.assertIn(asset_name, prep1.sld_xml)
+            self.assertNotIn("hopital.svg?fill", prep1.sld_xml)
+            self.assertIn("0.5", prep1.sld_xml)
+            self.assertIn("<se:Name>structures_sante</se:Name>", prep1.sld_xml)
+            self.assertIn('name="partials">false<', prep1.sld_xml)
+            self.assertIn('name="group">yes<', prep1.sld_xml)
+            self.assertIn('name="labelAllGroup">false<', prep1.sld_xml)
+
+            zip_bytes = engine.build_style_zip(prep1.style_name, prep1.sld_xml, prep1.svg_assets)
+            with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+                names = set(zf.namelist())
+                self.assertIn(f"{prep1.style_name}.sld", names)
+                self.assertIn(asset_name, names)
+
+    def test_history_store_deduplicates_and_caps_at_max_revisions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            store = StyleHistoryStore(tmp_dir, max_revisions=5)
+            engine = StyleEngine()
+
+            hashes = []
+            for idx in range(7):
+                sld = (
+                    '<StyledLayerDescriptor version="1.1.0">'
+                    f'<NamedLayer><Name>communes</Name><UserStyle><Name>S{idx}</Name></UserStyle></NamedLayer>'
+                    '</StyledLayerDescriptor>'
+                )
+                prep = engine.prepare_sld(sld, "communes")
+                rev = store.record("ws_test", "communes", prep, note=f"rev-{idx}")
+                # Recording same style twice consecutively should deduplicate
+                dup = store.record("ws_test", "communes", prep, note="dup")
+                self.assertEqual(rev.revision_id, dup.revision_id)
+                hashes.append(prep.style_hash)
+
+            revs = store.list_revisions("ws_test", "communes")
+            self.assertEqual(len(revs), 5)
+            self.assertEqual(revs[0].style_hash, hashes[-1])
+            self.assertEqual(revs[-1].style_hash, hashes[2])
+            self.assertEqual(store.get_latest_hash("ws_test", "communes"), hashes[-1])
+
+            picked = store.get_revision("ws_test", "communes", revs[2].revision_id)
+            self.assertIsNotNone(picked)
+            self.assertEqual(picked.style_hash, revs[2].style_hash)
+
+
+if __name__ == "__main__":
+    unittest.main()
