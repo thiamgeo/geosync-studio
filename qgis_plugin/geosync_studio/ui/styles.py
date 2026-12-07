@@ -70,8 +70,10 @@ QT_SCROLLBAR_ALWAYS_OFF = _qt_enum(Qt, "ScrollBarPolicy", "ScrollBarAlwaysOff")
 QT_ELIDE_RIGHT = _qt_enum(Qt, "TextElideMode", "ElideRight")
 QT_NO_FOCUS = _qt_enum(Qt, "FocusPolicy", "NoFocus")
 QT_ALIGN_LEFT = _qt_enum(Qt, "AlignmentFlag", "AlignLeft")
+QT_ALIGN_TOP = _qt_enum(Qt, "AlignmentFlag", "AlignTop")
 QT_ALIGN_VCENTER = _qt_enum(Qt, "AlignmentFlag", "AlignVCenter")
 QT_ALIGN_CENTER = _qt_enum(Qt, "AlignmentFlag", "AlignCenter")
+QT_TEXT_SELECTABLE = _qt_enum(Qt, "TextInteractionFlag", "TextSelectableByMouse")
 
 QT_NO_FRAME = _qt_enum(QFrame, "Shape", "NoFrame")
 QT_PASSWORD_ECHO = _qt_enum(QLineEdit, "EchoMode", "Password")
@@ -82,6 +84,7 @@ QT_NO_INSERT = _qt_enum(QComboBox, "InsertPolicy", "NoInsert")
 QT_SELECT_ROWS = _qt_enum(QAbstractItemView, "SelectionBehavior", "SelectRows")
 QT_POLICY_EXPANDING = _qt_enum(QSizePolicy, "Policy", "Expanding")
 QT_POLICY_MINIMUM = _qt_enum(QSizePolicy, "Policy", "Minimum")
+QT_POLICY_PREFERRED = _qt_enum(QSizePolicy, "Policy", "Preferred")
 QT_HEADER_STRETCH = _qt_enum(QHeaderView, "ResizeMode", "Stretch")
 QT_HEADER_RESIZE_TO_CONTENTS = _qt_enum(QHeaderView, "ResizeMode", "ResizeToContents")
 QT_HEADER_FIXED = _qt_enum(QHeaderView, "ResizeMode", "Fixed")
@@ -496,13 +499,13 @@ class CardFrame(QFrame):
 
 
 class StatusBadge(QFrame):
-    """Subtle desktop status indicator with colored dot and crisp dark text."""
+    """Crisp semantic status indicator (compact header pill or wrapped alert banner)."""
 
     _PALETTES = {
-        "neutral": ("#64748B", "#F8FAFC", "#E2E8F0"),
-        "ok": ("#10B981", "#F0FDF4", "#A7F3D0"),
-        "warning": ("#D97706", "#FFFBEB", "#FDE68A"),
-        "error": ("#DC2626", "#FEF2F2", "#FECACA"),
+        "neutral": ("#64748B", "#334155", "#F8FAFC", "#CBD5E1", "status-neutral.svg"),
+        "ok": ("#059669", "#065F46", "#ECFDF5", "#A7F3D0", "status-ok.svg"),
+        "warning": ("#D97706", "#92400E", "#FFFBEB", "#FDE68A", "status-warning.svg"),
+        "error": ("#DC2626", "#991B1B", "#FEF2F2", "#FECACA", "status-error.svg"),
     }
 
     def __init__(
@@ -513,24 +516,36 @@ class StatusBadge(QFrame):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self._compact = compact
+        self._compact = bool(compact)
         if not text:
             text = tr("Non testé")
-        self.setSizePolicy(
-            QT_POLICY_MINIMUM if compact else QT_POLICY_EXPANDING,
-            QT_POLICY_MINIMUM,
-        )
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 4, 9, 4)
-        layout.setSpacing(6)
+        self.setMinimumWidth(0)
+        if self._compact:
+            self.setMaximumWidth(195)
+            self.setSizePolicy(QT_POLICY_MINIMUM, QT_POLICY_MINIMUM)
+        else:
+            self.setSizePolicy(QT_POLICY_EXPANDING, QT_POLICY_MINIMUM)
 
-        self._dot = QLabel("●")
+        layout = QHBoxLayout(self)
+        if self._compact:
+            layout.setContentsMargins(7, 3, 9, 3)
+            layout.setSpacing(6)
+        else:
+            layout.setContentsMargins(10, 7, 10, 7)
+            layout.setSpacing(8)
+
+        self._dot = QLabel()
         self._dot.setTextFormat(QT_PLAIN_TEXT)
-        layout.addWidget(self._dot, 0)
+        self._dot.setFixedSize(14 if self._compact else 16, 14 if self._compact else 16)
+        layout.addWidget(self._dot, 0, QT_ALIGN_VCENTER if self._compact else QT_ALIGN_TOP)
 
         self._lbl = QLabel(text)
+        self._lbl.setMinimumWidth(0)
         self._lbl.setTextFormat(QT_PLAIN_TEXT)
-        self._lbl.setWordWrap(not compact)
+        self._lbl.setWordWrap(not self._compact)
+        if not self._compact:
+            self._lbl.setSizePolicy(QT_POLICY_EXPANDING, QT_POLICY_PREFERRED)
+            self._lbl.setTextInteractionFlags(QT_TEXT_SELECTABLE)
         layout.addWidget(self._lbl, 1)
 
         self.set_state(state, text)
@@ -539,17 +554,37 @@ class StatusBadge(QFrame):
         return self._lbl.text()
 
     def set_state(self, state: str, text: str) -> None:
-        dot, bg, border = self._PALETTES.get(state, self._PALETTES["neutral"])
-        self._lbl.setText(text)
-        self.setStyleSheet(
-            f"QFrame {{ background-color: {bg}; border: 1px solid {border}; border-radius: 5px; }}"
-        )
-        self._dot.setStyleSheet(
-            f"color: {dot}; font-family: {UI_FONT_FAMILY}; font-size: 9px; border: none; background: transparent;"
-        )
-        self._lbl.setStyleSheet(
-            f"color: #0F172A; font-family: {UI_FONT_FAMILY}; font-size: 11px; font-weight: 600; border: none; background: transparent;"
-        )
+        accent, fg, bg, border, icon_file = self._PALETTES.get(state, self._PALETTES["neutral"])
+        full_text = str(text or "")
+        display_text = full_text
+        if self._compact and len(full_text) > 26:
+            display_text = full_text[:23].rstrip() + "..."
+        self._lbl.setText(display_text)
+        self.setToolTip(full_text)
+
+        icon_size = 13 if self._compact else 15
+        pix = load_svg_icon(icon_file).pixmap(icon_size, icon_size)
+        if not pix.isNull():
+            self._dot.setPixmap(pix)
+        else:
+            self._dot.setText("●")
+
+        if self._compact:
+            self.setStyleSheet(
+                f"QFrame {{ background-color: {bg}; border: 1px solid {border}; border-radius: 10px; }}"
+            )
+            self._dot.setStyleSheet("border: none; background: transparent;")
+            self._lbl.setStyleSheet(
+                f"color: {fg}; font-family: {UI_FONT_FAMILY}; font-size: 11px; font-weight: 700; border: none; background: transparent;"
+            )
+        else:
+            self.setStyleSheet(
+                f"QFrame {{ background-color: {bg}; border: 1px solid {border}; border-radius: 7px; }}"
+            )
+            self._dot.setStyleSheet("border: none; background: transparent; padding-top: 1px;")
+            self._lbl.setStyleSheet(
+                f"color: {fg}; font-family: {UI_FONT_FAMILY}; font-size: 11.5px; font-weight: 500; border: none; background: transparent;"
+            )
 
 
 class CollapsibleGuideBox(QFrame):

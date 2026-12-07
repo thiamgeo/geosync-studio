@@ -126,7 +126,7 @@ class WebGISBuilder:
         out_path.mkdir(parents=True, exist_ok=True)
         data_dir = out_path / "data"
 
-        if geojson_sources or any(getattr(l, "data_urls", None) for l in config.layers):
+        if geojson_sources or any(getattr(layer, "data_urls", None) for layer in config.layers):
             data_dir.mkdir(parents=True, exist_ok=True)
 
         normalized_layers: list[dict] = []

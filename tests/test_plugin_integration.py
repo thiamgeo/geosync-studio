@@ -250,6 +250,26 @@ class TestPluginIntegration(unittest.TestCase):
                 self.assertEqual(dock.webgis_tab.cf_status_badge.text(), "Erreur")
                 self.assertFalse(dock.webgis_tab.cf_detail_badge.isHidden())
 
+                # Connection & Publish tabs must also keep header pills compact and wrap long errors cleanly
+                long_err = (
+                    "Impossible de joindre GeoServer (http://localhost:8080/geoserver) : "
+                    "connexion refusée. Vérifiez que le serveur est démarré et que le port est correct. "
+                    + ("détail technique supplémentaire " * 5)
+                )
+                dock.connection_tab._set_gs_status("error", "Erreur", long_err)
+                self.assertEqual(dock.connection_tab.gs_status.text(), "Erreur")
+                self.assertFalse(dock.connection_tab.gs_detail_badge.isHidden())
+                self.assertLessEqual(dock.connection_tab.gs_detail_badge.minimumSizeHint().width(), 380)
+
+                dock.connection_tab._set_gs_status("ok", "Connecté", "Connecté • GeoServer 2.25 (6 ws)")
+                self.assertEqual(dock.connection_tab.gs_status.text(), "Connecté")
+                self.assertFalse(dock.connection_tab.gs_detail_badge.isHidden())
+
+                dock.publish_tab._set_publish_status("error", "Erreur", long_err)
+                self.assertEqual(dock.publish_tab.status_badge.text(), "Erreur")
+                self.assertFalse(dock.publish_tab.publish_detail_badge.isHidden())
+                self.assertLessEqual(dock.publish_tab.publish_detail_badge.minimumSizeHint().width(), 380)
+
                 # Separate share URLs: starting/stopping local preview must NEVER erase Cloudflare URL
                 from geosync_studio import qgis_adapter
 

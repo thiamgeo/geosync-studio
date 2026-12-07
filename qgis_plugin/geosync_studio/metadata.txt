@@ -20,4 +20,3 @@ tags=geoserver,postgis,geopackage,wms,wfs,webgis,sld,publish
 icon=resources/icon.svg
 experimental=False
 deprecated=False
-supportsQt6=True

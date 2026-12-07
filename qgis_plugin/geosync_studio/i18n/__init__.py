@@ -475,6 +475,8 @@ _TRANSLATIONS_EN: dict[str, str] = {
     "À propos / Documentation": "About / Documentation",
     "À propos de GeoSync Studio": "About GeoSync Studio",
     "À propos de GeoSync Studio & Documentation GitHub": "About GeoSync Studio & GitHub Documentation",
+    "URL GeoServer requise": "GeoServer URL required",
+    "{count} publiée(s)": "{count} published",
     "{count} couche(s) • GeoSync Studio": "{count} layer(s) • GeoSync Studio",
     "{count} entité(s)": "{count} feature(s)",
 }

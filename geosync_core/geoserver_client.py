@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from typing import Any
 from urllib.parse import quote, urlencode
 
@@ -14,6 +15,52 @@ from .exceptions import (
     GeoServerConnectionError,
 )
 from .models import GeoServerConfig, PostGISConfig
+
+
+def _format_connection_error(base_url: str, exc: requests.RequestException) -> str:
+    """Turn verbose urllib3/requests connection exceptions into clean readable messages."""
+    raw = str(exc or "")
+    low = raw.lower()
+    if isinstance(exc, requests.Timeout) or "timed out" in low or "timeout" in low:
+        return (
+            f"Délai dépassé pour joindre GeoServer ({base_url}). "
+            "Vérifiez que le serveur répond."
+        )
+    if isinstance(exc, requests.exceptions.SSLError) or "ssl" in low or "certificate" in low:
+        return (
+            f"Erreur SSL/TLS lors de la connexion à GeoServer ({base_url}). "
+            "Vérifiez le certificat HTTPS."
+        )
+    if (
+        "connection aborted" in low
+        or "remotedisconnected" in low
+        or "remote end closed" in low
+    ):
+        return (
+            f"Impossible de joindre GeoServer ({base_url}) : le serveur a fermé la connexion sans réponse valide. "
+            "Vérifiez que GeoServer tourne bien sur ce port."
+        )
+    if (
+        "10061" in raw
+        or "connection refused" in low
+        or "actively refused" in low
+        or "expressément refusée" in low
+        or "newconnectionerror" in low
+        or "max retries exceeded" in low
+    ):
+        return (
+            f"Impossible de joindre GeoServer ({base_url}) : connexion refusée. "
+            "Vérifiez que le serveur est démarré et que le port est correct."
+        )
+    if "nameresolutionerror" in low or "getaddrinfo" in low or "failed to resolve" in low:
+        return (
+            f"Impossible de joindre GeoServer ({base_url}) : adresse introuvable. "
+            "Vérifiez l'URL saisie."
+        )
+    cleaned = re.sub(r"<[^>]+object at 0x[0-9a-fA-F]+>:\s*", "", raw).strip()
+    if len(cleaned) > 160:
+        cleaned = cleaned[:157].rstrip() + "..."
+    return f"Impossible de joindre GeoServer ({base_url}) : {cleaned}"
 
 
 class GeoServerClient:
@@ -66,9 +113,7 @@ class GeoServerClient:
                 timeout=self.config.timeout,
             )
         except requests.RequestException as exc:
-            raise GeoServerConnectionError(
-                f"Impossible de joindre GeoServer ({self.base_url}) : {exc}"
-            ) from exc
+            raise GeoServerConnectionError(_format_connection_error(self.base_url, exc)) from exc
 
         if resp.status_code in (401, 403):
             raise GeoServerAuthError(

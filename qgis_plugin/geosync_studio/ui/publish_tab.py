@@ -132,6 +132,10 @@ class PublishTab(QWidget):
         self.status_badge = StatusBadge(tr("Prêt"), "neutral", compact=True)
         summary_card.header_layout.addWidget(self.status_badge, 0)
 
+        self.publish_detail_badge = StatusBadge("", "neutral", compact=False)
+        self.publish_detail_badge.setVisible(False)
+        summary_card.body_layout.addWidget(self.publish_detail_badge)
+
         info_grid = QGridLayout()
         info_grid.setHorizontalSpacing(8)
         info_grid.setVerticalSpacing(8)
@@ -335,6 +339,10 @@ class PublishTab(QWidget):
         gn_l.setContentsMargins(0, 2, 0, 0)
         gn_l.setSpacing(6)
 
+        self.gn_detail_badge = StatusBadge("", "neutral", compact=False)
+        self.gn_detail_badge.setVisible(False)
+        gn_l.addWidget(self.gn_detail_badge)
+
         gn_l.addWidget(FieldLabel(tr("URL GeoNode")))
         self.gn_url_edit = QLineEdit()
         self.gn_url_edit.setPlaceholderText("https://mon-portail-geonode.org")
@@ -432,30 +440,49 @@ class PublishTab(QWidget):
         if "abstract" in data:
             self.gn_abstract_edit.setText(str(data.get("abstract") or ""))
 
+    def _set_publish_status(self, state: str, short_badge: str, detail: str = "") -> None:
+        self.status_badge.set_state(state, short_badge)
+        if detail:
+            self.publish_detail_badge.set_state(state, detail)
+            self.publish_detail_badge.setVisible(True)
+        else:
+            self.publish_detail_badge.setVisible(False)
+
+    def _set_gn_status(self, state: str, short_badge: str, detail: str = "") -> None:
+        self.gn_status_badge.set_state(state, short_badge)
+        if detail:
+            self.gn_detail_badge.set_state(state, detail)
+            self.gn_detail_badge.setVisible(True)
+        else:
+            self.gn_detail_badge.setVisible(False)
+
     def test_geonode_connection(self) -> bool:
         cfg = self.get_geonode_config()
         qgis_adapter.save_geonode_settings(cfg)
-        self.gn_status_badge.set_state("neutral", tr("Test..."))
+        self._set_gn_status("neutral", tr("Test..."))
         QApplication.processEvents()
         ok, msg = GeoNodeClient(cfg).test_connection()
-        self.gn_status_badge.set_state("ok" if ok else "error", msg)
+        if ok:
+            self._set_gn_status("ok", tr("Connecté"), msg)
+        else:
+            self._set_gn_status("error", tr("Erreur"), msg)
         return ok
 
     def publish_to_geonode(self) -> list:
         """Export selected QGIS layers + SLD and upload them to GeoNode API v2."""
         cfg = self.get_geonode_config()
         if not cfg.normalized_url():
-            self.gn_status_badge.set_state("error", tr("URL GeoNode requise"))
+            self._set_gn_status("error", tr("Erreur"), tr("URL GeoNode requise"))
             return []
         qgis_adapter.save_geonode_settings(cfg)
 
         layers = self.layers_tab.get_selected_layers()
         if not layers:
-            self.gn_status_badge.set_state("warning", tr("Aucune couche cochée"))
+            self._set_gn_status("warning", tr("Aucune couche cochée"))
             return []
 
         self.gn_publish_btn.setEnabled(False)
-        self.gn_status_badge.set_state("neutral", tr("Publication GeoNode..."))
+        self._set_gn_status("neutral", tr("Publication..."))
         abstract = self.gn_abstract_edit.text().strip()
         results = []
         client = GeoNodeClient(cfg)
@@ -492,14 +519,16 @@ class PublishTab(QWidget):
                         + (f" ({res.dataset_url})" if res.dataset_url else "")
                     )
 
-            self.gn_status_badge.set_state(
-                "ok", tr("{count} publiée(s) sur GeoNode", count=len(results))
+            self._set_gn_status(
+                "ok",
+                tr("{count} publiée(s)", count=len(results)),
+                tr("{count} publiée(s) sur GeoNode", count=len(results)),
             )
             return results
         except Exception as exc:
             self._toggle_log(True)
             self._log(f"ERREUR GeoNode : {exc}")
-            self.gn_status_badge.set_state("error", tr("Erreur : {exc}", exc=exc))
+            self._set_gn_status("error", tr("Erreur"), tr("Erreur : {exc}", exc=exc))
             return results
         finally:
             self.gn_publish_btn.setEnabled(True)
@@ -605,16 +634,12 @@ class PublishTab(QWidget):
         self.connection_tab.save_settings()
         gs_cfg = self.connection_tab.get_geoserver_config()
         if not gs_cfg.normalized_url() or not gs_cfg.workspace:
-            self.status_badge.set_state(
-                "error", tr("URL GeoServer et workspace requis")
-            )
+            self._set_publish_status("error", tr("Erreur"), tr("URL GeoServer et workspace requis"))
             return None
 
         layers = self.layers_tab.get_selected_layers()
         if not layers:
-            self.status_badge.set_state(
-                "warning", tr("Aucune couche cochée")
-            )
+            self._set_publish_status("warning", tr("Aucune couche cochée"))
             return None
 
         self._is_syncing = True
@@ -622,7 +647,7 @@ class PublishTab(QWidget):
         self.refresh_pub_btn.setEnabled(False)
         self.log_box.clear()
         self.progress.setValue(0)
-        self.status_badge.set_state("neutral", tr("Publication..."))
+        self._set_publish_status("neutral", tr("Publication..."))
 
         try:
             self._export_styles_for_layers(layers)
@@ -708,7 +733,8 @@ class PublishTab(QWidget):
 
             if report.has_errors:
                 self._toggle_log(True)
-                self.status_badge.set_state(
+                first_err = next((r.message for r in report.results if r.status == "error" and r.message), "")
+                self._set_publish_status(
                     "warning" if report.success_count > 0 else "error",
                     tr(
                         "{ok} OK • {err} err ({elapsed}s)",
@@ -716,9 +742,10 @@ class PublishTab(QWidget):
                         err=report.error_count,
                         elapsed=report.elapsed_s,
                     ),
+                    first_err,
                 )
             else:
-                self.status_badge.set_state(
+                self._set_publish_status(
                     "ok",
                     tr("{ok} publiée(s) ({elapsed}s)", ok=report.success_count, elapsed=report.elapsed_s),
                 )
@@ -732,7 +759,7 @@ class PublishTab(QWidget):
 
         except Exception as exc:
             self._toggle_log(True)
-            self.status_badge.set_state("error", tr("Erreur : {exc}", exc=exc))
+            self._set_publish_status("error", tr("Erreur"), tr("Erreur : {exc}", exc=exc))
             self._log(f"ERREUR : {exc}")
             return None
         finally:
@@ -746,12 +773,12 @@ class PublishTab(QWidget):
             return None
         gs_cfg = self.connection_tab.get_geoserver_config()
         if not gs_cfg.normalized_url() or not gs_cfg.workspace:
-            self.status_badge.set_state("error", tr("URL GeoServer et workspace requis"))
+            self._set_publish_status("error", tr("Erreur"), tr("URL GeoServer et workspace requis"))
             return None
 
         layers = self.layers_tab.get_selected_layers()
         if not layers:
-            self.status_badge.set_state("warning", tr("Aucune couche cochée"))
+            self._set_publish_status("warning", tr("Aucune couche cochée"))
             return None
 
         # If workspace changed or any selected layer hasn't been published yet in this session,
@@ -766,7 +793,7 @@ class PublishTab(QWidget):
         self.publish_btn.setEnabled(False)
         self.refresh_pub_btn.setEnabled(False)
         self.progress.setValue(30)
-        self.status_badge.set_state("neutral", tr("Actualisation SLD..."))
+        self._set_publish_status("neutral", tr("Actualisation SLD..."))
 
         try:
             self._export_styles_for_layers(layers)
@@ -801,26 +828,28 @@ class PublishTab(QWidget):
                 self._toggle_log(True)
                 for lyr_name, err_msg in diff.errors.items():
                     self._log(f"[Erreur Sync] {lyr_name} : {err_msg}")
-                self.status_badge.set_state(
+                first_sync_err = next(iter(diff.errors.values()), "")
+                self._set_publish_status(
                     "warning" if diff.updated_count > 0 else "error",
                     tr("{updated} MAJ • {err} err", updated=diff.updated_count, err=len(diff.errors)),
+                    first_sync_err,
                 )
             elif diff.updated_count > 0 or diff.layer_group_updated:
                 self._log(
                     f"[Live Sync v{diff.sync_version}] {diff.updated_count} style(s) mis à jour, "
                     f"{len(diff.skipped_unchanged)} inchangé(s) ({diff.elapsed_s}s)"
                 )
-                self.status_badge.set_state(
+                self._set_publish_status(
                     "ok",
                     tr("Actualisé ({updated} MAJ • {elapsed}s)", updated=diff.updated_count, elapsed=diff.elapsed_s),
                 )
             else:
                 self._log(f"[Live Sync] Aucun changement détecté ({diff.elapsed_s}s)")
-                self.status_badge.set_state("ok", tr("Déjà à jour ({elapsed}s)", elapsed=diff.elapsed_s))
+                self._set_publish_status("ok", tr("Déjà à jour ({elapsed}s)", elapsed=diff.elapsed_s))
             return diff
         except Exception as exc:
             self._toggle_log(True)
-            self.status_badge.set_state("error", tr("Erreur sync : {exc}", exc=exc))
+            self._set_publish_status("error", tr("Erreur"), tr("Erreur sync : {exc}", exc=exc))
             self._log(f"ERREUR Live Sync : {exc}")
             return None
         finally:
@@ -887,12 +916,12 @@ class PublishTab(QWidget):
             self._last_style_hashes[pub] = restored.style_hash
             self.refresh_history_choices()
             self._log(f"[Rollback] Style '{pub}' restauré vers #{restored.style_hash[:7]}")
-            self.status_badge.set_state("ok", tr("Style '{pub}' restauré", pub=pub))
+            self._set_publish_status("ok", tr("Style '{pub}' restauré", pub=pub))
             return True
         except Exception as exc:
             self._toggle_log(True)
             self._log(f"ERREUR Rollback : {exc}")
-            self.status_badge.set_state("error", tr("Erreur rollback : {exc}", exc=exc))
+            self._set_publish_status("error", tr("Erreur"), tr("Erreur rollback : {exc}", exc=exc))
             return False
 
     def _populate_results(self, report: ProjectPublishReport) -> None:

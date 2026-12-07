@@ -123,12 +123,13 @@ class AutoSyncController(QObject):
                 if not hasattr(layer, sig_name):
                     continue
                 is_data_sig = sig_name in self._DATA_SIGNALS
-                slot = lambda *_args, lid=layer_id, is_data=is_data_sig: self._mark_layer_dirty(
-                    lid, data_changed=is_data
-                )
+
+                def _slot(*_args, lid=layer_id, is_data=is_data_sig):
+                    self._mark_layer_dirty(lid, data_changed=is_data)
+
                 try:
-                    getattr(layer, sig_name).connect(slot)
-                    self._layer_connections.append((layer_id, layer, sig_name, slot))
+                    getattr(layer, sig_name).connect(_slot)
+                    self._layer_connections.append((layer_id, layer, sig_name, _slot))
                 except Exception as exc:
                     _logger.debug("Skipping signal %s on layer %s: %s", sig_name, layer_id, exc)
                     continue
@@ -145,26 +146,32 @@ class AutoSyncController(QObject):
             if _is_qobj_alive(root):
                 for tree_sig_name in ("layerOrderChanged", "visibilityChanged"):
                     if hasattr(root, tree_sig_name):
-                        slot = lambda *_args: self._mark_order_dirty()
-                        getattr(root, tree_sig_name).connect(slot)
-                        self._project_connections.append((root, tree_sig_name, slot))
+                        def _tree_slot(*_args):
+                            self._mark_order_dirty()
+
+                        getattr(root, tree_sig_name).connect(_tree_slot)
+                        self._project_connections.append((root, tree_sig_name, _tree_slot))
         except Exception as exc:
             _logger.debug("Unable to attach layerTreeRoot signals: %s", exc)
 
         if self._watch_all_layers:
             if hasattr(proj, "layersWillBeRemoved"):
                 try:
-                    slot = lambda layer_ids: self._on_layers_will_be_removed(layer_ids)
-                    proj.layersWillBeRemoved.connect(slot)
-                    self._project_connections.append((proj, "layersWillBeRemoved", slot))
+                    def _rm_slot(layer_ids):
+                        self._on_layers_will_be_removed(layer_ids)
+
+                    proj.layersWillBeRemoved.connect(_rm_slot)
+                    self._project_connections.append((proj, "layersWillBeRemoved", _rm_slot))
                 except Exception as exc:
                     _logger.debug("Unable to attach layersWillBeRemoved signal: %s", exc)
             for proj_sig_name in ("layersAdded", "layersRemoved", "readProject"):
                 if hasattr(proj, proj_sig_name):
                     try:
-                        slot = lambda *_args: self._on_project_layers_changed()
-                        getattr(proj, proj_sig_name).connect(slot)
-                        self._project_connections.append((proj, proj_sig_name, slot))
+                        def _proj_slot(*_args):
+                            self._on_project_layers_changed()
+
+                        getattr(proj, proj_sig_name).connect(_proj_slot)
+                        self._project_connections.append((proj, proj_sig_name, _proj_slot))
                     except Exception as exc:
                         _logger.debug("Unable to attach project signal %s: %s", proj_sig_name, exc)
 

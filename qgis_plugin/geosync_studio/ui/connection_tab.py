@@ -97,6 +97,10 @@ class ConnectionTab(QWidget):
         self.gs_status = StatusBadge(tr("Non testé"), "neutral", compact=True)
         gs_card.header_layout.addWidget(self.gs_status, 0)
 
+        self.gs_detail_badge = StatusBadge("", "neutral", compact=False)
+        self.gs_detail_badge.setVisible(False)
+        gs_card.body_layout.addWidget(self.gs_detail_badge)
+
         gs_grid = QGridLayout()
         gs_grid.setHorizontalSpacing(8)
         gs_grid.setVerticalSpacing(5)
@@ -500,10 +504,18 @@ class ConnectionTab(QWidget):
             import_local=self.pg_import_local_chk.isChecked(),
         )
 
+    def _set_gs_status(self, state: str, short_badge: str, detail: str = "") -> None:
+        self.gs_status.set_state(state, short_badge)
+        if detail:
+            self.gs_detail_badge.set_state(state, detail)
+            self.gs_detail_badge.setVisible(True)
+        else:
+            self.gs_detail_badge.setVisible(False)
+
     def test_geoserver_connection(self) -> bool:
         cfg = self.get_geoserver_config()
         if not cfg.normalized_url():
-            self.gs_status.set_state("error", tr("URL manquante"))
+            self._set_gs_status("error", tr("Erreur"), tr("URL GeoServer requise"))
             return False
         try:
             client = GeoServerClient(cfg)
@@ -513,20 +525,21 @@ class ConnectionTab(QWidget):
             self._gs_connected = True
             self.save_settings()
             ver = info.get("geoserver") or "OK"
-            self.gs_status.set_state(
+            self._set_gs_status(
                 "ok",
+                tr("Connecté"),
                 tr("Connecté • GeoServer {ver} ({count} ws)", ver=ver, count=len(workspaces)),
             )
             self.connection_validated.emit(True)
             return True
         except GeoSyncError as exc:
             self._gs_connected = False
-            self.gs_status.set_state("error", str(exc))
+            self._set_gs_status("error", tr("Erreur"), str(exc))
             self.connection_validated.emit(False)
             return False
         except Exception as exc:
             self._gs_connected = False
-            self.gs_status.set_state("error", tr("Erreur inattendue : {exc}", exc=exc))
+            self._set_gs_status("error", tr("Erreur"), tr("Erreur inattendue : {exc}", exc=exc))
             self.connection_validated.emit(False)
             return False
 
@@ -571,7 +584,7 @@ class ConnectionTab(QWidget):
                 if created
                 else tr("Workspace '{ws}' prêt", ws=ws_name)
             )
-            self.gs_status.set_state("ok", msg)
+            self._set_gs_status("ok", tr("Connecté"), msg)
             self.save_settings()
         except GeoSyncError as exc:
             QMessageBox.critical(self, tr("Erreur GeoServer"), str(exc))
