@@ -396,6 +396,80 @@ class TestWebGISBuilder(unittest.TestCase):
                     (shard_dir_2 / rel_u).read_bytes(),
                 )
 
+    def test_symbology_hollow_dashed_pattern_and_legend_swatch_support(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            poly_gj = tmp / "aires.geojson"
+            poly_gj.write_text(
+                json.dumps(
+                    {
+                        "type": "FeatureCollection",
+                        "features": [
+                            {
+                                "type": "Feature",
+                                "geometry": {
+                                    "type": "Polygon",
+                                    "coordinates": [[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0]]],
+                                },
+                                "properties": {"cat": "A"},
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            cfg = WebGISProjectConfig(
+                title="Symbology Test",
+                mode="standalone",
+                layers=[
+                    WebGISLayerConfig(
+                        id="a1",
+                        name="Aires protegees",
+                        published_name="aires",
+                        mode="geojson",
+                        geometry_type="polygon",
+                        style={
+                            "renderer": "single",
+                            "opacity": 1.0,
+                            "symbol": {
+                                "fill_color": "#e41a1c",
+                                "fill_opacity": 0.0,
+                                "has_fill": False,
+                                "stroke_color": "#e41a1c",
+                                "stroke_width": 3.36,
+                                "stroke_opacity": 1.0,
+                                "has_stroke": True,
+                                "line_dash": [5.0, 2.5],
+                                "fill_pattern": "b_diagonal",
+                                "pattern_color": "#e41a1c",
+                                "pattern_opacity": 1.0,
+                                "legend_icon": "data:image/png;base64,iVBORw0KGgo=",
+                            },
+                        },
+                    )
+                ],
+            )
+            out_dir = WebGISBuilder().build(cfg, tmp / "dist", geojson_sources={"aires": poly_gj})
+            parsed = json.loads((out_dir / "config.json").read_text(encoding="utf-8"))
+            sym = parsed["layers"][0]["style"]["symbol"]
+            self.assertFalse(sym["has_fill"])
+            self.assertEqual(sym["fill_opacity"], 0.0)
+            self.assertEqual(sym["stroke_width"], 3.36)
+            self.assertEqual(sym["line_dash"], [5.0, 2.5])
+            self.assertEqual(sym["fill_pattern"], "b_diagonal")
+
+            app_js = (out_dir / "app.js").read_text(encoding="utf-8")
+            for token in (
+                "numExprForLayer",
+                "ensureFillPatternImage",
+                "ensureMarkerIconImage",
+                "line-dasharray",
+                "circle-stroke-opacity",
+                "legend-symbol-img",
+                "renderSwatchHtml",
+            ):
+                self.assertIn(token, app_js)
+
 
 if __name__ == "__main__":
     unittest.main()

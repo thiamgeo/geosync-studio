@@ -465,6 +465,141 @@ class TestPluginIntegration(unittest.TestCase):
                             missing.append(f"{py_file.name}:{node.lineno}: {key!r}")
         self.assertEqual(missing, [], msg="Missing EN translations:\n" + "\n".join(missing))
 
+    def test_extract_layer_maplibre_style_faithful_symbology(self) -> None:
+        """Verify hollow polygons, no-brush fills, hatches, dashes, no-outline, and markers."""
+        sys.path.insert(0, str(REPO_ROOT / "qgis_plugin"))
+        try:
+            from qgis.core import (
+                QgsCategorizedSymbolRenderer,
+                QgsFillSymbol,
+                QgsMarkerSymbol,
+                QgsProject,
+                QgsRendererCategory,
+                QgsSimpleFillSymbolLayer,
+                QgsSimpleLineSymbolLayer,
+                QgsSingleSymbolRenderer,
+                QgsVectorLayer,
+            )
+            from geosync_studio.qgis_adapter import extract_layer_maplibre_style
+        finally:
+            sys.path.pop(0)
+
+        created_ids: list[str] = []
+        try:
+            # 1. Hollow polygon using Outline: Simple Line (exact AIRES_PROTEGEES_SN pattern)
+            vl_outline = QgsVectorLayer("Polygon?crs=EPSG:4326&field=id:integer", "hollow_outline", "memory")
+            line_sl = QgsSimpleLineSymbolLayer.create(
+                {"line_color": "228,26,28,255", "line_width": "0.96", "line_width_unit": "MM", "line_style": "solid"}
+            )
+            sym_outline = QgsFillSymbol()
+            sym_outline.changeSymbolLayer(0, line_sl)
+            vl_outline.setRenderer(QgsSingleSymbolRenderer(sym_outline))
+            QgsProject.instance().addMapLayer(vl_outline)
+            created_ids.append(vl_outline.id())
+
+            st_outline = extract_layer_maplibre_style(vl_outline.id())["symbol"]
+            self.assertFalse(st_outline["has_fill"])
+            self.assertEqual(st_outline["fill_opacity"], 0.0)
+            self.assertTrue(st_outline["has_stroke"])
+            self.assertEqual(st_outline["stroke_color"].lower(), "#e41a1c")
+            self.assertGreaterEqual(st_outline["stroke_width"], 3.0)
+            self.assertTrue(st_outline["legend_icon"].startswith("data:image/png;base64,"))
+
+            # 2. SimpleFill with style="no" (NoBrush) + dashed outline
+            vl_nobrush = QgsVectorLayer("Polygon?crs=EPSG:4326&field=id:integer", "no_brush_dashed", "memory")
+            nobrush_sl = QgsSimpleFillSymbolLayer.create(
+                {
+                    "color": "255,0,0,255",
+                    "style": "no",
+                    "outline_color": "15,23,42,255",
+                    "outline_style": "dash",
+                    "outline_width": "0.6",
+                }
+            )
+            sym_nobrush = QgsFillSymbol()
+            sym_nobrush.changeSymbolLayer(0, nobrush_sl)
+            vl_nobrush.setRenderer(QgsSingleSymbolRenderer(sym_nobrush))
+            QgsProject.instance().addMapLayer(vl_nobrush)
+            created_ids.append(vl_nobrush.id())
+
+            st_nb = extract_layer_maplibre_style(vl_nobrush.id())["symbol"]
+            self.assertFalse(st_nb["has_fill"])
+            self.assertEqual(st_nb["fill_opacity"], 0.0)
+            self.assertTrue(st_nb["has_stroke"])
+            self.assertEqual(st_nb["line_dash"], [5.0, 2.5])
+
+            # 3. SimpleFill with diagonal hatch ("b_diagonal") & no outline
+            vl_hatch = QgsVectorLayer("Polygon?crs=EPSG:4326&field=id:integer", "hatched", "memory")
+            hatch_sl = QgsSimpleFillSymbolLayer.create(
+                {
+                    "color": "22,163,74,255",
+                    "style": "b_diagonal",
+                    "outline_style": "no",
+                    "outline_width": "0.26",
+                }
+            )
+            sym_hatch = QgsFillSymbol()
+            sym_hatch.changeSymbolLayer(0, hatch_sl)
+            vl_hatch.setRenderer(QgsSingleSymbolRenderer(sym_hatch))
+            QgsProject.instance().addMapLayer(vl_hatch)
+            created_ids.append(vl_hatch.id())
+
+            st_hatch = extract_layer_maplibre_style(vl_hatch.id())["symbol"]
+            self.assertFalse(st_hatch["has_fill"])
+            self.assertEqual(st_hatch["fill_opacity"], 0.0)
+            self.assertEqual(st_hatch["fill_pattern"], "b_diagonal")
+            self.assertFalse(st_hatch["has_stroke"])
+            self.assertEqual(st_hatch["stroke_opacity"], 0.0)
+            self.assertEqual(st_hatch["stroke_width"], 0.0)
+
+            # 4. Categorized polygon mixing solid + hollow categories
+            vl_cat = QgsVectorLayer("Polygon?crs=EPSG:4326&field=cls:string", "cat_mix", "memory")
+            sym_solid = QgsFillSymbol.createSimple({"color": "#2563EB", "style": "solid"})
+            sym_hol = QgsFillSymbol()
+            sym_hol.changeSymbolLayer(
+                0,
+                QgsSimpleLineSymbolLayer.create({"line_color": "#DC2626", "line_width": "0.8"}),
+            )
+            cat_renderer = QgsCategorizedSymbolRenderer(
+                "cls",
+                [
+                    QgsRendererCategory("solid", sym_solid, "Solid"),
+                    QgsRendererCategory("hollow", sym_hol, "Hollow"),
+                ],
+            )
+            vl_cat.setRenderer(cat_renderer)
+            QgsProject.instance().addMapLayer(vl_cat)
+            created_ids.append(vl_cat.id())
+
+            st_cat = extract_layer_maplibre_style(vl_cat.id())
+            self.assertEqual(st_cat["renderer"], "categorized")
+            self.assertGreater(st_cat["categories"][0]["symbol"]["fill_opacity"], 0.9)
+            self.assertEqual(st_cat["categories"][1]["symbol"]["fill_opacity"], 0.0)
+
+            # 5. Square hollow point marker
+            vl_pt = QgsVectorLayer("Point?crs=EPSG:4326&field=id:integer", "hollow_sq_pt", "memory")
+            sym_pt = QgsMarkerSymbol.createSimple(
+                {
+                    "name": "square",
+                    "color": "255,255,255,0",
+                    "outline_color": "#1D4ED8",
+                    "outline_width": "0.6",
+                    "size": "4",
+                }
+            )
+            vl_pt.setRenderer(QgsSingleSymbolRenderer(sym_pt))
+            QgsProject.instance().addMapLayer(vl_pt)
+            created_ids.append(vl_pt.id())
+
+            st_pt = extract_layer_maplibre_style(vl_pt.id())["symbol"]
+            self.assertEqual(st_pt["marker_shape"], "square")
+            self.assertFalse(st_pt["has_fill"])
+            self.assertEqual(st_pt["fill_opacity"], 0.0)
+            self.assertTrue(st_pt["has_stroke"])
+        finally:
+            for lid in created_ids:
+                QgsProject.instance().removeMapLayer(lid)
+
 
 if __name__ == "__main__":
     unittest.main()

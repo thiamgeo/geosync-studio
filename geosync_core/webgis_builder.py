@@ -1016,14 +1016,23 @@ body {
 }
 
 .legend-swatch {
-  width: 14px;
+  width: 16px;
   height: 14px;
   border-radius: 3px;
   flex-shrink: 0;
+  box-sizing: border-box;
   border: 1px solid rgba(15, 23, 42, 0.25);
 }
-.legend-swatch.point { border-radius: 50%; width: 12px; height: 12px; }
+.legend-swatch.point { border-radius: 50%; width: 13px; height: 13px; }
 .legend-swatch.line { height: 4px; border-radius: 2px; border: none; }
+
+.legend-symbol-img {
+  width: 22px;
+  height: 15px;
+  object-fit: contain;
+  flex-shrink: 0;
+  display: inline-block;
+}
 
 .legend-img {
   max-width: 100%;
@@ -1592,6 +1601,315 @@ body {
     return fallback;
   }
 
+  function numExprForLayer(layer, propKey, fallback, multiplier) {
+    const mult = typeof multiplier === "number" ? multiplier : 1;
+    const st = layer.style || {};
+    const defSym = st.symbol || {};
+    const baseVal = typeof defSym[propKey] === "number" ? defSym[propKey] : fallback;
+
+    function resolveNum(symObj) {
+      const s = symObj || {};
+      const raw = typeof s[propKey] === "number" ? s[propKey] : baseVal;
+      return Math.max(0, Math.round(raw * mult * 1000) / 1000);
+    }
+
+    if (st.renderer === "categorized" && st.field && Array.isArray(st.categories) && st.categories.length > 0) {
+      const expr = ["match", ["to-string", ["coalesce", ["get", st.field], ""]]];
+      const seen = new Set();
+      const vals = [];
+      for (const cat of st.categories) {
+        const key = String(cat.value ?? "");
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const v = resolveNum(cat.symbol);
+        vals.push(v);
+        expr.push(key, v);
+      }
+      const defV = resolveNum(st.default_symbol);
+      vals.push(defV);
+      if (vals.every((v) => v === defV)) return defV;
+      expr.push(defV);
+      return expr;
+    }
+
+    if (st.renderer === "graduated" && st.field && Array.isArray(st.ranges) && st.ranges.length > 0) {
+      const expr = ["case"];
+      const valExpr = ["to-number", ["get", st.field]];
+      const vals = [];
+      for (const rng of st.ranges) {
+        const v = resolveNum(rng.symbol);
+        vals.push(v);
+        expr.push(["all", ["has", st.field], [">=", valExpr, Number(rng.lower)], ["<=", valExpr, Number(rng.upper)]], v);
+      }
+      const defV = resolveNum(st.default_symbol);
+      vals.push(defV);
+      if (vals.every((v) => v === defV)) return defV;
+      expr.push(defV);
+      return expr;
+    }
+
+    return resolveNum(defSym);
+  }
+
+  function hexToRgba(hexCol, alpha) {
+    const clean = String(hexCol || "#3B82F6").replace("#", "");
+    const a = typeof alpha === "number" ? Math.max(0, Math.min(1, alpha)) : 1;
+    if (clean.length === 6) {
+      const r = parseInt(clean.slice(0, 2), 16) || 0;
+      const g = parseInt(clean.slice(2, 4), 16) || 0;
+      const b = parseInt(clean.slice(4, 6), 16) || 0;
+      return "rgba(" + r + "," + g + "," + b + "," + a + ")";
+    }
+    return hexCol || "#3B82F6";
+  }
+
+  function ensureEmptyPatternImage() {
+    const emptyId = "__pat_none__";
+    if (!map.hasImage(emptyId)) {
+      map.addImage(emptyId, { width: 1, height: 1, data: new Uint8Array([0, 0, 0, 0]) }, { pixelRatio: 1 });
+    }
+    return emptyId;
+  }
+
+  function ensureFillPatternImage(sym) {
+    const s = sym || {};
+    const pat = String(s.fill_pattern || "").trim().toLowerCase();
+    if (!pat) return ensureEmptyPatternImage();
+    const col = String(s.pattern_color || s.fill_color || "#3B82F6");
+    const spacing = Math.max(6, Math.min(32, Math.round(Number(s.pattern_spacing || 10))));
+    const lw = Math.max(1, Math.min(6, Number(s.pattern_width || 1.6)));
+    const angle = Number(s.pattern_angle || 45);
+    const patId = (
+      "pat_" + pat + "_" + col.replace(/[^a-zA-Z0-9]/g, "") +
+      "_s" + spacing + "_w" + Math.round(lw * 10) + "_a" + Math.round(angle)
+    );
+    if (map.hasImage(patId)) return patId;
+
+    const rawSize = pat === "dots" ? spacing : (pat.startsWith("dense") ? 12 : Math.max(12, spacing * 2));
+    const size = rawSize % 2 === 0 ? rawSize : rawSize + 1;
+    const half = size / 2;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, size, size);
+    ctx.strokeStyle = col;
+    ctx.fillStyle = col;
+    ctx.lineWidth = lw;
+    ctx.lineCap = "square";
+
+    if (pat === "horizontal") {
+      const mid = Math.floor(size / 2) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(0, mid);
+      ctx.lineTo(size, mid);
+      ctx.stroke();
+    } else if (pat === "vertical") {
+      const mid = Math.floor(size / 2) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(mid, 0);
+      ctx.lineTo(mid, size);
+      ctx.stroke();
+    } else if (pat === "cross") {
+      const mid = Math.floor(size / 2) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(0, mid);
+      ctx.lineTo(size, mid);
+      ctx.moveTo(mid, 0);
+      ctx.lineTo(mid, size);
+      ctx.stroke();
+    } else if (pat === "b_diagonal") {
+      for (let off = -size; off <= size; off += half) {
+        ctx.beginPath();
+        ctx.moveTo(off, 0);
+        ctx.lineTo(off + size, size);
+        ctx.stroke();
+      }
+    } else if (pat === "f_diagonal") {
+      for (let off = 0; off <= size * 2; off += half) {
+        ctx.beginPath();
+        ctx.moveTo(off, 0);
+        ctx.lineTo(off - size, size);
+        ctx.stroke();
+      }
+    } else if (pat === "diagonal_x") {
+      for (let off = -size; off <= size * 2; off += half) {
+        ctx.beginPath();
+        ctx.moveTo(off, 0);
+        ctx.lineTo(off + size, size);
+        ctx.moveTo(off, 0);
+        ctx.lineTo(off - size, size);
+        ctx.stroke();
+      }
+    } else if (pat === "line_pattern") {
+      const rad = (angle * Math.PI) / 180;
+      const step = Math.max(5, spacing);
+      ctx.save();
+      ctx.translate(size / 2, size / 2);
+      ctx.rotate(-rad);
+      for (let y = -size * 2; y <= size * 2; y += step) {
+        ctx.beginPath();
+        ctx.moveTo(-size * 2, y);
+        ctx.lineTo(size * 2, y);
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (pat === "dots") {
+      const r = Math.max(1.2, Math.min(size * 0.28, lw * 1.1));
+      ctx.beginPath();
+      ctx.arc(size / 2, size / 2, r, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (pat.startsWith("dense")) {
+      const lvl = Math.max(1, Math.min(7, parseInt(pat.replace("dense", ""), 10) || 4));
+      const step = Math.max(2, 9 - lvl);
+      for (let y = 1; y < size; y += step) {
+        for (let x = (y % 2) ? 1 : 2; x < size; x += step) {
+          ctx.fillRect(x, y, 1.4, 1.4);
+        }
+      }
+    }
+
+    const imgData = ctx.getImageData(0, 0, size, size);
+    map.addImage(patId, { width: size, height: size, data: new Uint8Array(imgData.data.buffer) }, { pixelRatio: 1 });
+    return patId;
+  }
+
+  function ensureMarkerIconImage(sym) {
+    const s = sym || {};
+    const shape = String(s.marker_shape || "circle").toLowerCase();
+    const radius = Math.max(3, Math.min(20, Number(s.radius || 6)));
+    const sw = s.has_stroke === false ? 0 : Math.max(0, Number(s.stroke_width || 1.2));
+    const fillOp = s.has_fill === false ? 0 : (typeof s.fill_opacity === "number" ? s.fill_opacity : 1.0);
+    const strokeOp = s.has_stroke === false ? 0 : (typeof s.stroke_opacity === "number" ? s.stroke_opacity : 1.0);
+    const fillCol = String(s.fill_color || "#3B82F6");
+    const strokeCol = String(s.stroke_color || "#1E3A8A");
+    const iconId = (
+      "mkr_" + shape + "_" + fillCol.replace(/[^a-zA-Z0-9]/g, "") + "_" + strokeCol.replace(/[^a-zA-Z0-9]/g, "") +
+      "_r" + Math.round(radius * 10) + "_fo" + Math.round(fillOp * 100) + "_sw" + Math.round(sw * 10)
+    );
+    if (map.hasImage(iconId)) return iconId;
+
+    const pxScale = 2;
+    const dim = Math.max(24, Math.ceil((radius + sw + 3) * 2 * pxScale));
+    const canvas = document.createElement("canvas");
+    canvas.width = dim;
+    canvas.height = dim;
+    const ctx = canvas.getContext("2d");
+    const cx = dim / 2;
+    const cy = dim / 2;
+    const r = radius * pxScale;
+    ctx.clearRect(0, 0, dim, dim);
+    ctx.beginPath();
+
+    if (shape === "square") {
+      ctx.rect(cx - r, cy - r, r * 2, r * 2);
+    } else if (shape === "diamond") {
+      ctx.moveTo(cx, cy - r);
+      ctx.lineTo(cx + r, cy);
+      ctx.lineTo(cx, cy + r);
+      ctx.lineTo(cx - r, cy);
+      ctx.closePath();
+    } else if (shape === "triangle") {
+      ctx.moveTo(cx, cy - r);
+      ctx.lineTo(cx + r * 0.9, cy + r * 0.8);
+      ctx.lineTo(cx - r * 0.9, cy + r * 0.8);
+      ctx.closePath();
+    } else if (shape === "star") {
+      for (let i = 0; i < 10; i++) {
+        const rad = i % 2 === 0 ? r : r * 0.45;
+        const a = -Math.PI / 2 + (i * Math.PI) / 5;
+        const px = cx + Math.cos(a) * rad;
+        const py = cy + Math.sin(a) * rad;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+    } else if (shape === "pentagon" || shape === "hexagon") {
+      const sides = shape === "pentagon" ? 5 : 6;
+      for (let i = 0; i < sides; i++) {
+        const a = -Math.PI / 2 + (i * Math.PI * 2) / sides;
+        const px = cx + Math.cos(a) * r;
+        const py = cy + Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+    } else if (shape === "cross") {
+      ctx.moveTo(cx - r, cy);
+      ctx.lineTo(cx + r, cy);
+      ctx.moveTo(cx, cy - r);
+      ctx.lineTo(cx, cy + r);
+    } else if (shape === "x") {
+      const d = r * 0.78;
+      ctx.moveTo(cx - d, cy - d);
+      ctx.lineTo(cx + d, cy + d);
+      ctx.moveTo(cx + d, cy - d);
+      ctx.lineTo(cx - d, cy + d);
+    } else {
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    }
+
+    if (fillOp > 0 && shape !== "cross" && shape !== "x") {
+      ctx.fillStyle = hexToRgba(fillCol, fillOp);
+      ctx.fill();
+    }
+    if ((sw > 0 && strokeOp > 0) || shape === "cross" || shape === "x") {
+      ctx.strokeStyle = hexToRgba(strokeCol, Math.max(0.2, strokeOp || 1));
+      ctx.lineWidth = Math.max(1.5, sw * pxScale);
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
+      ctx.stroke();
+    }
+
+    const imgData = ctx.getImageData(0, 0, dim, dim);
+    map.addImage(iconId, { width: dim, height: dim, data: new Uint8Array(imgData.data.buffer) }, { pixelRatio: pxScale });
+    return iconId;
+  }
+
+  function collectLayerSymbols(layer) {
+    const st = layer.style || {};
+    const syms = [];
+    if (st.symbol) syms.push(st.symbol);
+    if (st.default_symbol) syms.push(st.default_symbol);
+    if (Array.isArray(st.categories)) {
+      for (const c of st.categories) if (c && c.symbol) syms.push(c.symbol);
+    }
+    if (Array.isArray(st.ranges)) {
+      for (const r of st.ranges) if (r && r.symbol) syms.push(r.symbol);
+    }
+    return syms;
+  }
+
+  function symExprForLayer(layer, resolver, fallbackVal) {
+    const st = layer.style || {};
+    const defVal = resolver(st.default_symbol || st.symbol || {});
+    if (st.renderer === "categorized" && st.field && Array.isArray(st.categories) && st.categories.length > 0) {
+      const expr = ["match", ["to-string", ["coalesce", ["get", st.field], ""]]];
+      const seen = new Set();
+      for (const cat of st.categories) {
+        const key = String(cat.value ?? "");
+        if (seen.has(key)) continue;
+        seen.add(key);
+        expr.push(key, resolver(cat.symbol || st.symbol || {}));
+      }
+      expr.push(defVal || fallbackVal);
+      return expr;
+    }
+    if (st.renderer === "graduated" && st.field && Array.isArray(st.ranges) && st.ranges.length > 0) {
+      const expr = ["case"];
+      const valExpr = ["to-number", ["get", st.field]];
+      for (const rng of st.ranges) {
+        expr.push(
+          ["all", ["has", st.field], [">=", valExpr, Number(rng.lower)], ["<=", valExpr, Number(rng.upper)]],
+          resolver(rng.symbol || st.symbol || {})
+        );
+      }
+      expr.push(defVal || fallbackVal);
+      return expr;
+    }
+    return resolver(st.symbol || {}) || fallbackVal;
+  }
+
   function layerUrlsFor(layer) {
     if (Array.isArray(layer.data_urls) && layer.data_urls.length) return layer.data_urls;
     if (layer.data_url) return [layer.data_url];
@@ -1605,39 +1923,69 @@ body {
     const sym = st.symbol || {};
     const fillCol = colorExprForLayer(layer, "fill_color");
     const strokeCol = colorExprForLayer(layer, "stroke_color");
-    const fillOp = (typeof sym.fill_opacity === "number" ? sym.fill_opacity : 0.78) * opacity;
-    const strokeWidth = typeof sym.stroke_width === "number" ? sym.stroke_width : 1.5;
-    const radius = typeof sym.radius === "number" ? sym.radius : 6;
+    const fillOpExpr = numExprForLayer(layer, "fill_opacity", 0.78, opacity);
+    const strokeOpExpr = numExprForLayer(layer, "stroke_opacity", 1.0, opacity);
+    const strokeWidthExpr = numExprForLayer(layer, "stroke_width", 1.5, 1);
+    const radiusExpr = numExprForLayer(layer, "radius", 6, 1);
+    const dashArr = Array.isArray(sym.line_dash) && sym.line_dash.length >= 2 && sym.line_dash.some((v) => v > 0)
+      ? sym.line_dash
+      : null;
+    const lineCap = sym.line_cap || "round";
+    const lineJoin = sym.line_join || "round";
     const gType = String(layer.geometry_type || "polygon").toLowerCase();
 
     if (gType.includes("point")) {
       const pId = "lyr_" + layer.published_name + idSuffix + "_pts";
-      map.addLayer({
-        id: pId,
-        type: "circle",
-        source: srcId,
-        layout: { visibility: vis },
-        paint: {
-          "circle-radius": radius,
-          "circle-color": fillCol,
-          "circle-opacity": opacity,
-          "circle-stroke-color": strokeCol,
-          "circle-stroke-width": Math.max(1, strokeWidth)
-        }
-      });
+      const allSyms = collectLayerSymbols(layer);
+      const hasCustomMarker = allSyms.some((s) => s && s.marker_shape && s.marker_shape !== "circle");
+      if (hasCustomMarker) {
+        const iconExpr = symExprForLayer(layer, (s) => ensureMarkerIconImage(s), ensureMarkerIconImage(sym));
+        map.addLayer({
+          id: pId,
+          type: "symbol",
+          source: srcId,
+          layout: {
+            visibility: vis,
+            "icon-image": iconExpr,
+            "icon-allow-overlap": true,
+            "icon-ignore-placement": true
+          },
+          paint: {
+            "icon-opacity": opacity
+          }
+        });
+      } else {
+        const ptFillOp = numExprForLayer(layer, "fill_opacity", 1.0, opacity);
+        map.addLayer({
+          id: pId,
+          type: "circle",
+          source: srcId,
+          layout: { visibility: vis },
+          paint: {
+            "circle-radius": radiusExpr,
+            "circle-color": fillCol,
+            "circle-opacity": ptFillOp,
+            "circle-stroke-color": strokeCol,
+            "circle-stroke-width": strokeWidthExpr,
+            "circle-stroke-opacity": strokeOpExpr
+          }
+        });
+      }
       createdIds.push(pId);
     } else if (gType.includes("line")) {
       const lId = "lyr_" + layer.published_name + idSuffix + "_line";
+      const linePaint = {
+        "line-color": strokeCol,
+        "line-width": strokeWidthExpr,
+        "line-opacity": strokeOpExpr
+      };
+      if (dashArr) linePaint["line-dasharray"] = dashArr;
       map.addLayer({
         id: lId,
         type: "line",
         source: srcId,
-        layout: { visibility: vis, "line-join": "round", "line-cap": "round" },
-        paint: {
-          "line-color": strokeCol,
-          "line-width": Math.max(1.5, strokeWidth),
-          "line-opacity": opacity
-        }
+        layout: { visibility: vis, "line-join": lineJoin, "line-cap": lineCap },
+        paint: linePaint
       });
       createdIds.push(lId);
     } else {
@@ -1651,22 +1999,46 @@ body {
         layout: { visibility: vis },
         paint: {
           "fill-color": fillCol,
-          "fill-opacity": fillOp
+          "fill-opacity": fillOpExpr
         }
       });
+      createdIds.push(fId);
+
+      const allSyms = collectLayerSymbols(layer);
+      const hasPattern = allSyms.some((s) => s && s.fill_pattern);
+      if (hasPattern) {
+        const patLyrId = "lyr_" + layer.published_name + idSuffix + "_pattern";
+        const patExpr = symExprForLayer(layer, (s) => ensureFillPatternImage(s), ensureEmptyPatternImage());
+        const patOpExpr = numExprForLayer(layer, "pattern_opacity", 1.0, opacity);
+        map.addLayer({
+          id: patLyrId,
+          type: "fill",
+          source: srcId,
+          filter: ["==", ["geometry-type"], "Polygon"],
+          layout: { visibility: vis },
+          paint: {
+            "fill-pattern": patExpr,
+            "fill-opacity": patOpExpr
+          }
+        });
+        createdIds.push(patLyrId);
+      }
+
+      const outlinePaint = {
+        "line-color": strokeCol,
+        "line-width": strokeWidthExpr,
+        "line-opacity": strokeOpExpr
+      };
+      if (dashArr) outlinePaint["line-dasharray"] = dashArr;
       map.addLayer({
         id: oId,
         type: "line",
         source: srcId,
         filter: ["==", ["geometry-type"], "Polygon"],
-        layout: { visibility: vis },
-        paint: {
-          "line-color": strokeCol,
-          "line-width": strokeWidth,
-          "line-opacity": opacity
-        }
+        layout: { visibility: vis, "line-join": lineJoin, "line-cap": lineCap },
+        paint: outlinePaint
       });
-      createdIds.push(fId, oId);
+      createdIds.push(oId);
     }
 
     if (st.labels && st.labels.enabled && st.labels.field) {
@@ -1778,17 +2150,26 @@ body {
 
   function applyLayerOpacity(layer, opacity) {
     layer.opacity = opacity;
-    const st = layer.style || {};
-    const sym = st.symbol || {};
-    const fillBase = typeof sym.fill_opacity === "number" ? sym.fill_opacity : 0.78;
     const ids = layerMapIds.get(layer.published_name) || [];
     for (const id of ids) {
       const mLyr = map.getLayer(id);
       if (!mLyr) continue;
-      if (mLyr.type === "raster") map.setPaintProperty(id, "raster-opacity", opacity);
-      if (mLyr.type === "fill") map.setPaintProperty(id, "fill-opacity", fillBase * opacity);
-      if (mLyr.type === "line") map.setPaintProperty(id, "line-opacity", opacity);
-      if (mLyr.type === "circle") map.setPaintProperty(id, "circle-opacity", opacity);
+      if (mLyr.type === "raster") {
+        map.setPaintProperty(id, "raster-opacity", opacity);
+      } else if (mLyr.type === "fill") {
+        if (id.endsWith("_pattern")) {
+          map.setPaintProperty(id, "fill-opacity", numExprForLayer(layer, "pattern_opacity", 1.0, opacity));
+        } else {
+          map.setPaintProperty(id, "fill-opacity", numExprForLayer(layer, "fill_opacity", 0.78, opacity));
+        }
+      } else if (mLyr.type === "line") {
+        map.setPaintProperty(id, "line-opacity", numExprForLayer(layer, "stroke_opacity", 1.0, opacity));
+      } else if (mLyr.type === "circle") {
+        map.setPaintProperty(id, "circle-opacity", numExprForLayer(layer, "fill_opacity", 1.0, opacity));
+        map.setPaintProperty(id, "circle-stroke-opacity", numExprForLayer(layer, "stroke_opacity", 1.0, opacity));
+      } else if (mLyr.type === "symbol" && id.endsWith("_pts")) {
+        map.setPaintProperty(id, "icon-opacity", opacity);
+      }
     }
   }
 
@@ -1807,32 +2188,55 @@ body {
     const gType = String(layer.geometry_type || "polygon").toLowerCase();
     const swatchClass = gType.includes("point") ? "point" : gType.includes("line") ? "line" : "polygon";
 
-    function swatchStyle(sym) {
+    function renderSwatchHtml(sym) {
       const s = sym || {};
-      const bg = gType.includes("line") ? (s.stroke_color || "#1E3A8A") : (s.fill_color || "#3B82F6");
-      const bd = s.stroke_color || "#0F172A";
-      return "background:" + bg + ";border-color:" + bd + ";";
+      if (typeof s.legend_icon === "string" && s.legend_icon.startsWith("data:image/png;base64,")) {
+        return '<img class="legend-symbol-img" src="' + escapeHtml(s.legend_icon) + '" alt="" />';
+      }
+      if (gType.includes("line")) {
+        const sc = s.stroke_color || "#1E3A8A";
+        const sw = Math.max(2, Math.min(5, Math.round(typeof s.stroke_width === "number" ? s.stroke_width : 2)));
+        const isDashed = Array.isArray(s.line_dash) && s.line_dash.length >= 2;
+        const css = isDashed
+          ? "background:transparent;height:0;border-top:" + sw + "px dashed " + sc + ";"
+          : "background:" + sc + ";height:" + sw + "px;border:none;";
+        return '<span class="legend-swatch line" style="' + css + '"></span>';
+      }
+      const isHollow = s.has_fill === false || (typeof s.fill_opacity === "number" && s.fill_opacity <= 0.001);
+      const isNoStroke = s.has_stroke === false || (typeof s.stroke_opacity === "number" && s.stroke_opacity <= 0.001) || (typeof s.stroke_width === "number" && s.stroke_width <= 0);
+      const isDashed = Array.isArray(s.line_dash) && s.line_dash.length >= 2;
+      const bdW = Math.max(1, Math.min(3, Math.round(typeof s.stroke_width === "number" ? s.stroke_width : 1.5)));
+      const bdCol = s.stroke_color || "#0F172A";
+      const bdStyle = isNoStroke ? "border:none;" : "border:" + bdW + "px " + (isDashed ? "dashed" : "solid") + " " + bdCol + ";";
+      let bgStyle = "background:" + (s.fill_color || "#3B82F6") + ";";
+      if (isHollow && s.fill_pattern) {
+        const patCol = s.pattern_color || s.fill_color || "#3B82F6";
+        bgStyle = "background:repeating-linear-gradient(45deg," + patCol + "," + patCol + " 2px,transparent 2px,transparent 5px);";
+      } else if (isHollow) {
+        bgStyle = "background:transparent;";
+      }
+      return '<span class="legend-swatch ' + swatchClass + '" style="' + bgStyle + bdStyle + '"></span>';
     }
 
     const items = [];
     if (st.renderer === "categorized" && Array.isArray(st.categories)) {
       for (const cat of st.categories) {
         items.push(
-          '<div class="legend-item"><span class="legend-swatch ' + swatchClass + '" style="' +
-          swatchStyle(cat.symbol) + '"></span><span>' + escapeHtml(cat.label || cat.value) + "</span></div>"
+          '<div class="legend-item">' +
+          renderSwatchHtml(cat.symbol) + "<span>" + escapeHtml(cat.label || cat.value) + "</span></div>"
         );
       }
     } else if (st.renderer === "graduated" && Array.isArray(st.ranges)) {
       for (const rng of st.ranges) {
         items.push(
-          '<div class="legend-item"><span class="legend-swatch ' + swatchClass + '" style="' +
-          swatchStyle(rng.symbol) + '"></span><span>' + escapeHtml(rng.label || (rng.lower + " - " + rng.upper)) + "</span></div>"
+          '<div class="legend-item">' +
+          renderSwatchHtml(rng.symbol) + "<span>" + escapeHtml(rng.label || (rng.lower + " - " + rng.upper)) + "</span></div>"
         );
       }
     } else {
       items.push(
-        '<div class="legend-item"><span class="legend-swatch ' + swatchClass + '" style="' +
-        swatchStyle(st.symbol) + '"></span><span>' + escapeHtml(layer.name) + "</span></div>"
+        '<div class="legend-item">' +
+        renderSwatchHtml(st.symbol) + "<span>" + escapeHtml(layer.name) + "</span></div>"
       );
     }
     const collapsedLegend = items.length > 4;

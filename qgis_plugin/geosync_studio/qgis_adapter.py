@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import logging
 import os
 import tempfile
@@ -17,14 +18,17 @@ from qgis.core import (
     QgsCoordinateReferenceSystem,
     QgsCoordinateTransform,
     QgsDataSourceUri,
+    QgsFillSymbol,
     QgsGraduatedSymbolRenderer,
     QgsLayerTreeGroup,
     QgsLayerTreeLayer,
     QgsLineSymbol,
     QgsMapLayer,
+    QgsMarkerSymbol,
     QgsProject,
     QgsProviderRegistry,
     QgsRasterLayer,
+    QgsRuleBasedRenderer,
     QgsSingleSymbolRenderer,
     QgsVectorFileWriter,
     QgsVectorLayer,
@@ -32,7 +36,7 @@ from qgis.core import (
     QgsVectorLayerSimpleLabeling,
     QgsWkbTypes,
 )
-from qgis.PyQt.QtCore import QSettings
+from qgis.PyQt.QtCore import QBuffer, QIODevice, QSettings, QSize
 
 from geosync_core.models import (
     CloudflareConfig,
@@ -682,71 +686,545 @@ def export_layer_to_geojson(
     return str(dest), bounds, fields
 
 
+_HATCH_BRUSH_STYLES = {
+    "horizontal",
+    "vertical",
+    "cross",
+    "b_diagonal",
+    "f_diagonal",
+    "diagonal_x",
+    "dense1",
+    "dense2",
+    "dense3",
+    "dense4",
+    "dense5",
+    "dense6",
+    "dense7",
+}
+
+_MARKER_NAME_MAP = {
+    "circle": "circle",
+    "square": "square",
+    "rectangle": "square",
+    "diamond": "diamond",
+    "triangle": "triangle",
+    "equilateral_triangle": "triangle",
+    "star": "star",
+    "cross": "cross",
+    "cross_fill": "cross",
+    "cross2": "x",
+    "pentagon": "pentagon",
+    "hexagon": "hexagon",
+}
+
+_HOLLOW_MARKER_NAMES = {"cross", "cross2", "line"}
+
+
+def _qgis_width_to_px(width_val: object, unit: str = "MM", min_px: float = 0.0) -> float:
+    """Convert a QGIS size/width measurement to MapLibre CSS pixels."""
+    try:
+        val = float(width_val or 0.0)
+    except (TypeError, ValueError):
+        return 0.0 if min_px <= 0.0 else min_px
+    if val <= 0.0:
+        return 0.0 if min_px <= 0.0 else min_px
+    u = str(unit or "MM").strip().lower()
+    if u in ("pixel", "px"):
+        px = val
+    elif u in ("point", "pt"):
+        px = val * 1.333
+    elif u in ("inch", "in"):
+        px = val * 96.0
+    elif "meter" in u:
+        px = max(1.5, min(6.0, val))
+    else:
+        px = val * 3.5
+    return round(max(min_px, px), 2)
+
+
+def _parse_qgis_color(raw: object, fallback_hex: str = "#3B82F6") -> tuple[str, float]:
+    """Parse a QGIS color string ('r,g,b,a,...' or '#rrggbb') or QColor into (hex, alpha)."""
+    if raw is None:
+        return fallback_hex, 1.0
+    if hasattr(raw, "isValid"):
+        try:
+            if raw.isValid():
+                return raw.name(), round(float(raw.alphaF()), 3)
+        except Exception as exc:
+            _logger.debug("Unable to read QColor object: %s", exc)
+        return fallback_hex, 1.0
+    text = str(raw).strip()
+    if not text:
+        return fallback_hex, 1.0
+    if text.startswith("#"):
+        if len(text) == 9:
+            try:
+                alpha = round(int(text[7:9], 16) / 255.0, 3)
+                return text[:7], alpha
+            except ValueError:
+                return fallback_hex, 1.0
+        return text[:7], 1.0
+    parts = [p.strip() for p in text.split(",")]
+    if len(parts) >= 3:
+        try:
+            r = max(0, min(255, int(float(parts[0]))))
+            g = max(0, min(255, int(float(parts[1]))))
+            b = max(0, min(255, int(float(parts[2]))))
+            a = max(0, min(255, int(float(parts[3])))) if len(parts) >= 4 else 255
+            return f"#{r:02x}{g:02x}{b:02x}", round(a / 255.0, 3)
+        except (TypeError, ValueError) as exc:
+            _logger.debug("Unable to parse numeric QGIS color '%s': %s", text, exc)
+    return fallback_hex, 1.0
+
+
+def _qgis_dash_array(
+    style_name: object,
+    use_custom_dash: object = "0",
+    custom_dash: object = "",
+    stroke_width_px: float = 1.5,
+) -> list[float] | None:
+    """Map QGIS pen dash style / customdash into a MapLibre line-dasharray list."""
+    if str(use_custom_dash or "0").strip() in ("1", "true", "True") and custom_dash:
+        segs: list[float] = []
+        denom = max(1.0, float(stroke_width_px or 1.5))
+        for tok in str(custom_dash).split(";"):
+            try:
+                val_mm = float(tok.strip())
+                if val_mm > 0.0:
+                    segs.append(max(0.5, round((val_mm * 3.5) / denom, 2)))
+            except (TypeError, ValueError):
+                continue
+        if len(segs) >= 2 and any(x > 0.0 for x in segs):
+            return segs
+
+    s = str(style_name or "solid").strip().lower().replace("_", " ")
+    mapping = {
+        "dash": [5.0, 2.5],
+        "dash line": [5.0, 2.5],
+        "dot": [1.2, 2.2],
+        "dot line": [1.2, 2.2],
+        "dash dot": [5.0, 2.2, 1.2, 2.2],
+        "dash dot line": [5.0, 2.2, 1.2, 2.2],
+        "dash dot dot": [5.0, 2.2, 1.2, 2.2, 1.2, 2.2],
+        "dash dot dot line": [5.0, 2.2, 1.2, 2.2, 1.2, 2.2],
+    }
+    return mapping.get(s)
+
+
+def _qgis_cap_join(props: dict) -> tuple[str, str]:
+    """Extract MapLibre line-cap and line-join strings from symbol layer properties."""
+    raw_cap = str(props.get("capstyle", "round") or "round").strip().lower()
+    raw_join = str(props.get("joinstyle", "round") or "round").strip().lower()
+    cap = {"flat": "butt", "square": "square"}.get(raw_cap, "round")
+    join = {"bevel": "bevel", "miter": "miter"}.get(raw_join, "round")
+    return cap, join
+
+
+def _render_symbol_legend_icon(symbol) -> str:
+    """Render QGIS native 36x24 symbol preview image into a compact base64 PNG data URI."""
+    try:
+        if symbol is None or not hasattr(symbol, "asImage"):
+            return ""
+        img = symbol.asImage(QSize(36, 24))
+        if img is None or img.isNull():
+            return ""
+        buf = QBuffer()
+        open_mode_enum = getattr(QIODevice, "OpenModeFlag", QIODevice)
+        write_only = getattr(open_mode_enum, "WriteOnly")
+        if not buf.open(write_only):
+            return ""
+        ok = img.save(buf, "PNG")
+        raw = bytes(buf.data())
+        buf.close()
+        if not ok or not raw:
+            return ""
+        return "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
+    except Exception as exc:
+        _logger.debug("Unable to render legend icon for symbol: %s", exc)
+        return ""
+
+
+def _read_symbol_layer_color(sl, prop_keys: tuple[str, ...], fallback_hex: str, accessor: str = "color") -> tuple[str, float]:
+    """Read color + alpha from either symbol layer accessor method or properties dict."""
+    try:
+        fn = getattr(sl, accessor, None)
+        if callable(fn):
+            qcol = fn()
+            if qcol is not None and qcol.isValid():
+                return qcol.name(), round(float(qcol.alphaF()), 3)
+    except Exception as exc:
+        _logger.debug("Unable to call symbol layer %s(): %s", accessor, exc)
+    try:
+        props = sl.properties() if hasattr(sl, "properties") else {}
+        for key in prop_keys:
+            if key in props and props[key]:
+                return _parse_qgis_color(props[key], fallback_hex)
+    except Exception as exc:
+        _logger.debug("Unable to read color property %s: %s", prop_keys, exc)
+    return fallback_hex, 1.0
+
+
 def _symbol_to_maplibre_dict(symbol) -> dict:
-    """Extract fill/stroke/radius/opacity colors from a QgsSymbol."""
-    defaults = {
+    """Extract faithful fill/stroke/dash/pattern/marker/legend-icon spec from a QgsSymbol."""
+    defaults: dict = {
         "fill_color": "#3B82F6",
         "fill_opacity": 0.78,
+        "has_fill": True,
         "stroke_color": "#1E3A8A",
         "stroke_width": 1.4,
+        "stroke_opacity": 1.0,
+        "has_stroke": True,
+        "line_dash": None,
+        "line_cap": "round",
+        "line_join": "round",
+        "fill_pattern": "",
+        "pattern_color": "#3B82F6",
+        "pattern_opacity": 1.0,
+        "pattern_angle": 45.0,
+        "pattern_spacing": 8.0,
+        "pattern_width": 1.5,
+        "marker_shape": "circle",
         "radius": 6.0,
+        "legend_icon": "",
     }
     if symbol is None:
         return defaults
 
     try:
-        color = symbol.color()
-        defaults["fill_color"] = color.name()
-        defaults["fill_opacity"] = round(color.alphaF() * float(symbol.opacity()), 3)
+        sym_op = float(symbol.opacity())
     except Exception as exc:
-        _logger.debug("Unable to read base symbol color/opacity: %s", exc)
+        _logger.debug("Unable to read symbol opacity: %s", exc)
+        sym_op = 1.0
+
+    enabled_layers = []
+    try:
+        cnt = int(symbol.symbolLayerCount()) if hasattr(symbol, "symbolLayerCount") else 0
+        for idx in range(cnt):
+            sl = symbol.symbolLayer(idx)
+            if sl is None:
+                continue
+            if hasattr(sl, "enabled") and not sl.enabled():
+                continue
+            enabled_layers.append(sl)
+    except Exception as exc:
+        _logger.debug("Unable to enumerate symbol layers: %s", exc)
 
     try:
         is_line = isinstance(symbol, QgsLineSymbol)
-        if not is_line and hasattr(symbol, "type"):
-            is_line = int(symbol.type()) == 1
+        is_marker = isinstance(symbol, QgsMarkerSymbol)
+        if not is_line and not is_marker and hasattr(symbol, "type"):
+            sym_type = int(symbol.type())
+            is_marker = sym_type == 0
+            is_line = sym_type == 1
     except Exception as exc:
-        _logger.debug("Unable to detect line symbol type: %s", exc)
+        _logger.debug("Unable to detect symbol type: %s", exc)
         is_line = False
+        is_marker = False
 
     if is_line:
-        # In QGIS 3.x, QgsSimpleLineSymbolLayer.strokeColor() returns #000000 for LineSymbol;
-        # the true stroke color is always symbol.color().
-        defaults["stroke_color"] = defaults["fill_color"]
+        defaults["has_fill"] = False
+        defaults["fill_opacity"] = 0.0
         try:
-            lw = float(symbol.width()) if hasattr(symbol, "width") else 0.0
-            if lw <= 0.0 and symbol.symbolLayerCount() > 0 and hasattr(symbol.symbolLayer(0), "width"):
-                lw = float(symbol.symbolLayer(0).width())
-            if lw > 0.0:
-                defaults["stroke_width"] = round(max(1.0, lw * 3.5 if lw < 1.0 else lw), 2)
+            base_hex = symbol.color().name()
+            base_alpha = float(symbol.color().alphaF())
         except Exception as exc:
-            _logger.debug("Unable to read line symbol width: %s", exc)
+            _logger.debug("Unable to read line symbol base color: %s", exc)
+            base_hex, base_alpha = "#1E3A8A", 1.0
+
+        defaults["stroke_color"] = base_hex
+        defaults["fill_color"] = base_hex
+        defaults["stroke_opacity"] = round(base_alpha * sym_op, 3)
+
+        best_stroke = None
+        for sl in enabled_layers:
+            ltype = str(sl.layerType() if hasattr(sl, "layerType") else "")
+            props = sl.properties() if hasattr(sl, "properties") else {}
+            if ltype in ("SimpleLine", "MarkerLine", "HashedLine") or not enabled_layers:
+                ln_style = str(props.get("line_style", "solid") or "solid").strip().lower()
+                if ln_style == "no":
+                    continue
+                col_hex, col_alpha = _read_symbol_layer_color(sl, ("line_color", "color"), base_hex, "color")
+                raw_w = props.get("line_width")
+                if raw_w is None and hasattr(sl, "width"):
+                    raw_w = sl.width()
+                unit = str(props.get("line_width_unit", "MM") or "MM")
+                w_px = _qgis_width_to_px(raw_w if raw_w is not None else 0.5, unit, min_px=1.0)
+                cap, join = _qgis_cap_join(props)
+                dash = _qgis_dash_array(
+                    ln_style,
+                    props.get("use_custom_dash", "0"),
+                    props.get("customdash", ""),
+                    stroke_width_px=w_px,
+                )
+                if ltype == "MarkerLine" and dash is None:
+                    dash = [1.5, 2.5]
+                best_stroke = (col_hex, col_alpha, w_px, dash, cap, join)
+
+        if best_stroke is not None:
+            col_hex, col_alpha, w_px, dash, cap, join = best_stroke
+            defaults["stroke_color"] = col_hex
+            defaults["fill_color"] = col_hex
+            defaults["stroke_opacity"] = round(col_alpha * sym_op, 3)
+            defaults["stroke_width"] = w_px
+            defaults["line_dash"] = dash
+            defaults["line_cap"] = cap
+            defaults["line_join"] = join
+            defaults["has_stroke"] = defaults["stroke_opacity"] > 0.0 and w_px > 0.0
+        elif enabled_layers:
+            # All line layers had line_style == "no"
+            defaults["has_stroke"] = False
+            defaults["stroke_opacity"] = 0.0
+            defaults["stroke_width"] = 0.0
+
+        defaults["legend_icon"] = _render_symbol_legend_icon(symbol)
         return defaults
 
-    try:
-        if symbol.symbolLayerCount() > 0:
-            sl = symbol.symbolLayer(0)
-            if hasattr(sl, "strokeColor") and sl.strokeColor().isValid():
-                defaults["stroke_color"] = sl.strokeColor().name()
-            elif hasattr(sl, "outlineColor") and sl.outlineColor().isValid():
-                defaults["stroke_color"] = sl.outlineColor().name()
+    if is_marker:
+        defaults["has_fill"] = False
+        defaults["fill_opacity"] = 0.0
+        defaults["has_stroke"] = False
+        defaults["stroke_opacity"] = 0.0
+        defaults["stroke_width"] = 0.0
+        if not enabled_layers:
+            try:
+                c = symbol.color()
+                defaults["fill_color"] = c.name()
+                defaults["fill_opacity"] = round(float(c.alphaF()) * sym_op, 3)
+                defaults["has_fill"] = defaults["fill_opacity"] > 0.0
+            except Exception as exc:
+                _logger.debug("Fallback marker color failed: %s", exc)
+            defaults["legend_icon"] = _render_symbol_legend_icon(symbol)
+            return defaults
+
+        for sl in enabled_layers:
+            ltype = str(sl.layerType() if hasattr(sl, "layerType") else "")
+            props = sl.properties() if hasattr(sl, "properties") else {}
+            if ltype == "SimpleMarker":
+                raw_name = str(props.get("name", "circle") or "circle").strip().lower()
+                defaults["marker_shape"] = _MARKER_NAME_MAP.get(raw_name, "circle")
+                sz_px = _qgis_width_to_px(props.get("size", 2.0), str(props.get("size_unit", "MM")), min_px=6.0)
+                defaults["radius"] = round(max(3.0, min(20.0, sz_px / 2.0)), 2)
+
+                fill_hex, fill_alpha = _read_symbol_layer_color(sl, ("color",), "#3B82F6", "color")
+                if raw_name in _HOLLOW_MARKER_NAMES:
+                    defaults["has_fill"] = False
+                    defaults["fill_opacity"] = 0.0
+                    defaults["fill_color"] = fill_hex
+                elif fill_alpha > 0.0:
+                    defaults["has_fill"] = True
+                    defaults["fill_color"] = fill_hex
+                    defaults["fill_opacity"] = round(fill_alpha * sym_op, 3)
+
+                out_style = str(props.get("outline_style", "solid") or "solid").strip().lower()
+                out_w = float(props.get("outline_width", 0.2) or 0.0)
+                out_unit = str(props.get("outline_width_unit", "MM") or "MM")
+                if raw_name in _HOLLOW_MARKER_NAMES or (out_style != "no" and out_w > 0.0):
+                    s_hex, s_alpha = _read_symbol_layer_color(
+                        sl, ("outline_color", "line_color", "color"), fill_hex, "strokeColor"
+                    )
+                    if raw_name in _HOLLOW_MARKER_NAMES and s_alpha == 0.0:
+                        s_hex, s_alpha = fill_hex, fill_alpha
+                    w_px = _qgis_width_to_px(out_w if out_w > 0.0 else 0.4, out_unit, min_px=0.8)
+                    defaults["has_stroke"] = s_alpha > 0.0 and w_px > 0.0
+                    defaults["stroke_color"] = s_hex
+                    defaults["stroke_opacity"] = round(s_alpha * sym_op, 3)
+                    defaults["stroke_width"] = w_px if defaults["has_stroke"] else 0.0
             else:
-                defaults["stroke_color"] = defaults["fill_color"]
+                col_hex, col_alpha = _read_symbol_layer_color(sl, ("color",), "#3B82F6", "color")
+                if col_alpha > 0.0:
+                    defaults["has_fill"] = True
+                    defaults["fill_color"] = col_hex
+                    defaults["fill_opacity"] = round(col_alpha * sym_op, 3)
+                if hasattr(sl, "size"):
+                    try:
+                        sz_px = _qgis_width_to_px(float(sl.size()), "MM", min_px=6.0)
+                        defaults["radius"] = round(max(3.0, min(20.0, sz_px / 2.0)), 2)
+                    except Exception as exc:
+                        _logger.debug("Unable to read marker layer size: %s", exc)
 
-            if hasattr(sl, "strokeWidth"):
-                w = float(sl.strokeWidth())
-                defaults["stroke_width"] = round(max(0.5, w * 3.5 if w < 1.0 else w), 2)
-            elif hasattr(sl, "width"):
-                w = float(sl.width())
-                defaults["stroke_width"] = round(max(1.0, w * 3.5 if w < 1.0 else w), 2)
+        defaults["legend_icon"] = _render_symbol_legend_icon(symbol)
+        return defaults
 
-            if hasattr(sl, "size"):
-                sz = float(sl.size())
-                defaults["radius"] = round(max(3.0, min(18.0, sz * 2.2)), 2)
-    except Exception as exc:
-        _logger.debug("Unable to inspect symbolLayer properties: %s", exc)
+    # Polygon / Fill symbols: inspect every enabled symbol layer carefully.
+    # Crucially, a QgsFillSymbol containing SimpleLine ("Outline: Simple Line") or SimpleFill
+    # with style == "no" MUST remain hollow (has_fill=False, fill_opacity=0.0).
+    defaults["has_fill"] = False
+    defaults["fill_opacity"] = 0.0
+    defaults["has_stroke"] = False
+    defaults["stroke_opacity"] = 0.0
+    defaults["stroke_width"] = 0.0
+    fill_color_explicit = False
+    stroke_color_explicit = False
 
+    if not enabled_layers:
+        try:
+            c = symbol.color()
+            defaults["fill_color"] = c.name()
+            defaults["fill_opacity"] = round(float(c.alphaF()) * sym_op, 3)
+            defaults["has_fill"] = defaults["fill_opacity"] > 0.0
+        except Exception as exc:
+            _logger.debug("Fallback polygon color failed: %s", exc)
+        defaults["legend_icon"] = _render_symbol_legend_icon(symbol)
+        return defaults
+
+    for sl in enabled_layers:
+        ltype = str(sl.layerType() if hasattr(sl, "layerType") else "")
+        props = sl.properties() if hasattr(sl, "properties") else {}
+
+        if ltype == "SimpleFill":
+            brush = str(props.get("style", "solid") or "solid").strip().lower()
+            fill_hex, fill_alpha = _read_symbol_layer_color(sl, ("color",), defaults["fill_color"], "color")
+            if brush == "no":
+                pass
+            elif brush in _HATCH_BRUSH_STYLES:
+                defaults["fill_pattern"] = brush
+                defaults["pattern_color"] = fill_hex
+                defaults["pattern_opacity"] = round(fill_alpha * sym_op, 3)
+                if not fill_color_explicit:
+                    defaults["fill_color"] = fill_hex
+            else:
+                # "solid" or any standard filled brush
+                if fill_alpha > 0.0:
+                    defaults["has_fill"] = True
+                    defaults["fill_color"] = fill_hex
+                    defaults["fill_opacity"] = round(fill_alpha * sym_op, 3)
+                    fill_color_explicit = True
+
+            out_style = str(props.get("outline_style", "solid") or "solid").strip().lower()
+            raw_out_w = props.get("outline_width", 0.26)
+            out_unit = str(props.get("outline_width_unit", "MM") or "MM")
+            out_w_px = _qgis_width_to_px(raw_out_w, out_unit, min_px=0.0)
+            if out_style != "no" and out_w_px > 0.0:
+                s_hex, s_alpha = _read_symbol_layer_color(
+                    sl, ("outline_color",), defaults["stroke_color"], "strokeColor"
+                )
+                if s_alpha > 0.0:
+                    defaults["has_stroke"] = True
+                    defaults["stroke_color"] = s_hex
+                    defaults["stroke_opacity"] = round(s_alpha * sym_op, 3)
+                    defaults["stroke_width"] = max(0.8, out_w_px)
+                    defaults["line_dash"] = _qgis_dash_array(out_style, stroke_width_px=defaults["stroke_width"])
+                    cap, join = _qgis_cap_join(props)
+                    defaults["line_cap"] = cap
+                    defaults["line_join"] = join
+                    stroke_color_explicit = True
+
+        elif ltype == "SimpleLine":
+            # Outline-only polygon symbol layer ("Outline: Simple Line")
+            ln_style = str(props.get("line_style", "solid") or "solid").strip().lower()
+            raw_w = props.get("line_width")
+            if raw_w is None and hasattr(sl, "width"):
+                raw_w = sl.width()
+            ln_unit = str(props.get("line_width_unit", "MM") or "MM")
+            w_px = _qgis_width_to_px(raw_w if raw_w is not None else 0.26, ln_unit, min_px=0.0)
+            if ln_style != "no" and w_px > 0.0:
+                ln_hex, ln_alpha = _read_symbol_layer_color(sl, ("line_color", "color"), defaults["stroke_color"], "color")
+                if ln_alpha > 0.0:
+                    defaults["has_stroke"] = True
+                    defaults["stroke_color"] = ln_hex
+                    defaults["stroke_opacity"] = round(ln_alpha * sym_op, 3)
+                    defaults["stroke_width"] = max(1.0, w_px)
+                    defaults["line_dash"] = _qgis_dash_array(
+                        ln_style,
+                        props.get("use_custom_dash", "0"),
+                        props.get("customdash", ""),
+                        stroke_width_px=defaults["stroke_width"],
+                    )
+                    cap, join = _qgis_cap_join(props)
+                    defaults["line_cap"] = cap
+                    defaults["line_join"] = join
+                    stroke_color_explicit = True
+
+        elif ltype == "LinePatternFill":
+            pat_hex, pat_alpha = _read_symbol_layer_color(sl, ("color",), "#3B82F6", "color")
+            try:
+                sub = sl.subSymbol() if hasattr(sl, "subSymbol") else None
+                if sub is not None:
+                    sc = sub.color()
+                    if sc.isValid():
+                        pat_hex = sc.name()
+                        pat_alpha = round(float(sc.alphaF()), 3)
+            except Exception as exc:
+                _logger.debug("Unable to read LinePatternFill subSymbol color: %s", exc)
+            defaults["fill_pattern"] = "line_pattern"
+            defaults["pattern_color"] = pat_hex
+            defaults["pattern_opacity"] = round(pat_alpha * sym_op, 3)
+            defaults["pattern_angle"] = float(props.get("angle", 45.0) or 45.0)
+            defaults["pattern_spacing"] = _qgis_width_to_px(
+                props.get("distance", 5.0), str(props.get("distance_unit", "MM")), min_px=4.0
+            )
+            defaults["pattern_width"] = _qgis_width_to_px(
+                props.get("line_width", 0.5), str(props.get("line_width_unit", "MM")), min_px=1.0
+            )
+            if not fill_color_explicit:
+                defaults["fill_color"] = pat_hex
+
+        elif ltype == "PointPatternFill":
+            pat_hex, pat_alpha = _read_symbol_layer_color(sl, ("color",), "#3B82F6", "color")
+            try:
+                sub = sl.subSymbol() if hasattr(sl, "subSymbol") else None
+                if sub is not None:
+                    sc = sub.color()
+                    if sc.isValid():
+                        pat_hex = sc.name()
+                        pat_alpha = round(float(sc.alphaF()), 3)
+            except Exception as exc:
+                _logger.debug("Unable to read PointPatternFill subSymbol color: %s", exc)
+            defaults["fill_pattern"] = "dots"
+            defaults["pattern_color"] = pat_hex
+            defaults["pattern_opacity"] = round(pat_alpha * sym_op, 3)
+            defaults["pattern_spacing"] = _qgis_width_to_px(
+                props.get("distance_x", 5.0), str(props.get("distance_x_unit", "MM")), min_px=5.0
+            )
+            if not fill_color_explicit:
+                defaults["fill_color"] = pat_hex
+
+        elif ltype in ("MarkerLine", "HashedLine"):
+            ln_hex, ln_alpha = _read_symbol_layer_color(sl, ("line_color", "color"), defaults["stroke_color"], "color")
+            try:
+                sub = sl.subSymbol() if hasattr(sl, "subSymbol") else None
+                if sub is not None and sub.color().isValid():
+                    ln_hex = sub.color().name()
+                    ln_alpha = round(float(sub.color().alphaF()), 3)
+            except Exception as exc:
+                _logger.debug("Unable to read %s subSymbol: %s", ltype, exc)
+            if ln_alpha > 0.0:
+                defaults["has_stroke"] = True
+                defaults["stroke_color"] = ln_hex
+                defaults["stroke_opacity"] = round(ln_alpha * sym_op, 3)
+                defaults["stroke_width"] = max(1.5, defaults["stroke_width"])
+                if ltype == "MarkerLine" and defaults["line_dash"] is None:
+                    defaults["line_dash"] = [1.5, 2.5]
+                stroke_color_explicit = True
+
+        else:
+            fill_hex, fill_alpha = _read_symbol_layer_color(sl, ("color", "color1"), defaults["fill_color"], "color")
+            if fill_alpha > 0.0:
+                defaults["has_fill"] = True
+                defaults["fill_color"] = fill_hex
+                defaults["fill_opacity"] = round(fill_alpha * sym_op, 3)
+                fill_color_explicit = True
+
+    if not fill_color_explicit and stroke_color_explicit and not defaults["fill_pattern"]:
+        defaults["fill_color"] = defaults["stroke_color"]
+
+    defaults["legend_icon"] = _render_symbol_legend_icon(symbol)
     return defaults
+
+
+def _extract_rule_fallback_symbol(renderer) -> dict:
+    """Extract a representative symbol from a QgsRuleBasedRenderer root rule tree."""
+    try:
+        root = renderer.rootRule()
+        if root is not None:
+            for rule in root.children():
+                if rule is not None and rule.active() and rule.symbol() is not None:
+                    return _symbol_to_maplibre_dict(rule.symbol())
+            if root.symbol() is not None:
+                return _symbol_to_maplibre_dict(root.symbol())
+    except Exception as exc:
+        _logger.debug("Unable to inspect QgsRuleBasedRenderer rules: %s", exc)
+    return _symbol_to_maplibre_dict(None)
 
 
 def extract_layer_maplibre_style(layer_id: str) -> dict:
@@ -771,6 +1249,8 @@ def extract_layer_maplibre_style(layer_id: str) -> dict:
         cats = []
         default_sym = None
         for cat in renderer.categories():
+            if hasattr(cat, "renderState") and not cat.renderState():
+                continue
             sym_d = _symbol_to_maplibre_dict(cat.symbol())
             val = cat.value()
             if val in (None, ""):
@@ -791,6 +1271,8 @@ def extract_layer_maplibre_style(layer_id: str) -> dict:
         style["field"] = str(renderer.classAttribute() or "")
         ranges = []
         for rng in renderer.ranges():
+            if hasattr(rng, "renderState") and not rng.renderState():
+                continue
             ranges.append(
                 {
                     "lower": float(rng.lowerValue()),
@@ -802,6 +1284,8 @@ def extract_layer_maplibre_style(layer_id: str) -> dict:
         style["ranges"] = ranges
         style["default_symbol"] = ranges[0]["symbol"] if ranges else _symbol_to_maplibre_dict(None)
         style["symbol"] = style["default_symbol"]
+    elif isinstance(renderer, QgsRuleBasedRenderer):
+        style["symbol"] = _extract_rule_fallback_symbol(renderer)
     else:
         try:
             style["symbol"] = _symbol_to_maplibre_dict(renderer.symbol())
