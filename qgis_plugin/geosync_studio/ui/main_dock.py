@@ -80,6 +80,20 @@ class _StepperTabsAdapter(QObject):
         self.currentChanged.emit(index)
 
 
+def _read_plugin_version() -> str:
+    """Read current plugin version string from metadata.txt (fallback 1.0.1)."""
+    meta_path = Path(__file__).resolve().parent.parent / "metadata.txt"
+    try:
+        for line in meta_path.read_text(encoding="utf-8").splitlines():
+            if line.strip().lower().startswith("version="):
+                ver = line.split("=", 1)[1].strip()
+                if ver:
+                    return ver
+    except OSError:
+        pass
+    return "1.0.1"
+
+
 class GeoSyncDockWidget(QDockWidget):
     """Main right-docked assistant panel for GeoSync Studio."""
 
@@ -129,7 +143,9 @@ class GeoSyncDockWidget(QDockWidget):
         )
         top_row.addWidget(title_lbl, 0)
 
-        ver_pill = QLabel("v1.0")
+        ver = _read_plugin_version()
+        short_ver = ".".join(ver.split(".")[:2]) if "." in ver else ver
+        ver_pill = QLabel(f"v{short_ver}")
         ver_pill.setObjectName("VersionPill")
         ver_pill.setTextFormat(QT_PLAIN_TEXT)
         top_row.addWidget(ver_pill, 0)
@@ -279,7 +295,7 @@ class GeoSyncDockWidget(QDockWidget):
             for lyr in self.layers_tab.get_layers()
         ]
         return {
-            "plugin_version": "1.0.0",
+            "plugin_version": _read_plugin_version(),
             "geoserver": {
                 "url": gs.normalized_url(),
                 "username": gs.username,
@@ -374,6 +390,9 @@ class GeoSyncDockWidget(QDockWidget):
 
         if isinstance(profile.get("geonode"), dict):
             self.publish_tab.apply_geonode_profile(profile["geonode"])
+
+        if isinstance(profile.get("layers"), list):
+            self.layers_tab.apply_profile_layers(profile["layers"])
 
         self.connection_tab.save_settings()
         self.publish_tab.update_summary()
@@ -498,7 +517,7 @@ class GeoSyncDockWidget(QDockWidget):
             head.addWidget(logo, 0)
         title_box = QVBoxLayout()
         title_box.setSpacing(2)
-        t_lbl = QLabel("GeoSync Studio v1.0.1")
+        t_lbl = QLabel(f"GeoSync Studio v{_read_plugin_version()}")
         t_lbl.setStyleSheet(f"font-family: {UI_FONT_FAMILY}; font-size: 15px; font-weight: 700; color: #0F172A;")
         c_lbl = QLabel("© GeoSync Studio — Cheikh THIAM (GNU GPL v3)")
         c_lbl.setStyleSheet(f"font-family: {UI_FONT_FAMILY}; font-size: 11.5px; color: #475569;")

@@ -89,14 +89,19 @@ class GeoSyncStudioPlugin:
         proj = QgsProject.instance()
         proj.layersAdded.connect(self._on_project_layers_changed)
         proj.layersRemoved.connect(self._on_project_layers_changed)
+        if hasattr(proj, "readProject"):
+            proj.readProject.connect(self._on_project_loaded)
         self._project_signals_connected = True
 
     def unload(self) -> None:
         if self._project_signals_connected:
             proj = QgsProject.instance()
-            for sig in (proj.layersAdded, proj.layersRemoved):
+            sigs = [proj.layersAdded, proj.layersRemoved]
+            if hasattr(proj, "readProject"):
+                sigs.append(proj.readProject)
+            for sig in sigs:
                 try:
-                    sig.disconnect(self._on_project_layers_changed)
+                    sig.disconnect(self._on_project_loaded if sig == getattr(proj, "readProject", None) else self._on_project_layers_changed)
                 except Exception as exc:
                     _logger.debug("Unable to disconnect project signal on unload: %s", exc)
             self._project_signals_connected = False
@@ -193,6 +198,22 @@ class GeoSyncStudioPlugin:
         except Exception as exc:
             QgsMessageLog.logMessage(
                 f"GeoSync Studio project layer sync warning: {exc}",
+                "GeoSync Studio",
+                Qgis.MessageLevel.Warning,
+            )
+
+    def _on_project_loaded(self, *_args) -> None:
+        if self.dock is None:
+            return
+        try:
+            self.dock.connection_tab.refresh_postgis_connections()
+            self.dock.layers_tab.refresh_layers()
+            self.dock.webgis_tab.refresh_project_title()
+        except RuntimeError:
+            pass
+        except Exception as exc:
+            QgsMessageLog.logMessage(
+                f"GeoSync Studio project open sync warning: {exc}",
                 "GeoSync Studio",
                 Qgis.MessageLevel.Warning,
             )

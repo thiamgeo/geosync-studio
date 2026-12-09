@@ -47,21 +47,45 @@ _CACHE_HEADERS = {
 
 
 def get_lan_ip() -> str:
-    """Detect the primary LAN IPv4 address via a non-connecting UDP socket probe."""
+    """Detect the primary LAN IPv4 address (with offline Wi-Fi fallback)."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         sock.settimeout(0.5)
         sock.connect(("8.8.8.8", 80))
         ip = sock.getsockname()[0]
-        if ip and not ip.startswith("127."):
+        if ip and not ip.startswith(("127.", "169.254.")):
             return ip
-    except OSError:
-        pass
+    except OSError as exc:
+        _logger.debug("UDP probe for LAN IP failed: %s", exc)
     finally:
         try:
             sock.close()
-        except OSError:
-            pass
+        except OSError as exc:
+            _logger.debug("UDP probe socket close note: %s", exc)
+
+    # Offline LAN fallback: scan local IPv4 addresses bound to hostname
+    candidates: list[str] = []
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = str(info[4][0] or "").strip()
+            if ip and not ip.startswith(("127.", "169.254.")):
+                candidates.append(ip)
+    except OSError as exc:
+        _logger.debug("Hostname IPv4 lookup failed: %s", exc)
+
+    def _lan_priority(addr: str) -> tuple[int, str]:
+        if addr.startswith("192.168."):
+            return (0, addr)
+        if addr.startswith("10."):
+            return (1, addr)
+        parts = addr.split(".")
+        if len(parts) == 4 and parts[0] == "172" and parts[1].isdigit() and 16 <= int(parts[1]) <= 31:
+            return (2, addr)
+        return (3, addr)
+
+    if candidates:
+        candidates.sort(key=_lan_priority)
+        return candidates[0]
     return "127.0.0.1"
 
 

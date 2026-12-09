@@ -36,6 +36,7 @@ class ProjectDiagnostics:
                 )
             )
         elif check_remote:
+            owns_client = gs_client is None
             client = gs_client or GeoServerClient(gs_config)
             try:
                 ver = client.test_connection()
@@ -74,6 +75,9 @@ class ProjectDiagnostics:
                         fix_hint="Vérifiez que GeoServer est démarré, l'URL et les identifiants.",
                     )
                 )
+            finally:
+                if owns_client:
+                    client.close()
 
         # 2. Workspace validity
         ws_name = (gs_config.workspace or "").strip()

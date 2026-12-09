@@ -518,9 +518,9 @@ class ConnectionTab(QWidget):
             self._set_gs_status("error", tr("Erreur"), tr("URL GeoServer requise"))
             return False
         try:
-            client = GeoServerClient(cfg)
-            info = client.test_connection()
-            workspaces = client.list_workspaces()
+            with GeoServerClient(cfg) as client:
+                info = client.test_connection()
+                workspaces = client.list_workspaces()
             self._populate_workspaces(workspaces, cfg.workspace)
             self._gs_connected = True
             self.save_settings()
@@ -575,9 +575,9 @@ class ConnectionTab(QWidget):
             return
         cfg = self.get_geoserver_config()
         try:
-            client = GeoServerClient(cfg)
-            created = client.ensure_workspace(ws_name)
-            workspaces = client.list_workspaces()
+            with GeoServerClient(cfg) as client:
+                created = client.ensure_workspace(ws_name)
+                workspaces = client.list_workspaces()
             self._populate_workspaces(workspaces, ws_name)
             msg = (
                 tr("Workspace '{ws}' créé", ws=ws_name)

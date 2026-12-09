@@ -231,6 +231,37 @@ class TestStyleEngine(unittest.TestCase):
         self.assertIn("#16a34a", prep.svg_assets[dense_assets[0]].decode("utf-8"))
         self.assertIn("#22c55e", prep.svg_assets[diamond_assets[0]].decode("utf-8"))
 
+    def test_sanitize_sld_strokes_and_half_shapes(self) -> None:
+        raw_sld = """<?xml version="1.0" encoding="UTF-8"?>
+<StyledLayerDescriptor xmlns="http://www.opengis.net/sld" xmlns:se="http://www.opengis.net/se" version="1.1.0">
+  <NamedLayer>
+    <se:Name>routes</se:Name>
+    <UserStyle>
+      <se:FeatureTypeStyle>
+        <se:Rule>
+          <se:LineSymbolizer>
+            <se:Stroke>
+              <se:SvgParameter name="stroke">#111827</se:SvgParameter>
+              <se:SvgParameter name="stroke-dasharray">5, 0, 2</se:SvgParameter>
+            </se:Stroke>
+          </se:LineSymbolizer>
+          <se:PointSymbolizer>
+            <se:Graphic>
+              <se:Mark>
+                <se:WellKnownName>semi_circle</se:WellKnownName>
+                <se:Fill><se:SvgParameter name="fill">#10b981</se:SvgParameter></se:Fill>
+              </se:Mark>
+            </se:Graphic>
+          </se:PointSymbolizer>
+        </se:Rule>
+      </se:FeatureTypeStyle>
+    </UserStyle>
+  </NamedLayer>
+</StyledLayerDescriptor>"""
+        prep = StyleEngine().prepare_sld(raw_sld, "routes")
+        self.assertIn(">5 0.5 2<", prep.sld_xml)
+        self.assertTrue(any(k.startswith("semi_circle_") for k in prep.svg_assets))
+
 
 if __name__ == "__main__":
     unittest.main()

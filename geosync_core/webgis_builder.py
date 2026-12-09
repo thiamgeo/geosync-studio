@@ -252,6 +252,7 @@ class WebGISBuilder:
             "docs_url": (config.docs_url or DOCS_URL).strip() or DOCS_URL,
             "glyphs_url": GLYPHS_URL,
             "layers": normalized_layers,
+            "themes": list(config.themes or []),
         }
 
         config_json = json.dumps(config_payload, ensure_ascii=False, indent=2)
@@ -433,6 +434,10 @@ class WebGISBuilder:
       <div class="sidebar-subbar hidden" id="sidebar-subbar">
         <span class="sidebar-subbar-hint">Glisser ou ↑↓ pour ordonner</span>
         <button type="button" id="btn-toggle-all-layers" class="sidebar-action-btn" title="Afficher ou masquer toutes les couches">Tout masquer</button>
+      </div>
+      <div class="sidebar-theme-bar hidden" id="sidebar-theme-bar">
+        <label class="sidebar-theme-lbl" for="theme-select">Thème :</label>
+        <select id="theme-select" class="theme-select" title="Thèmes cartographiques QGIS"></select>
       </div>
       <div class="mobile-controls-panel mobile-only">
         <label class="mobile-ctrl-label" for="basemap-select-mobile">Fond de carte</label>
@@ -839,6 +844,33 @@ body {
   cursor: pointer;
 }
 .sidebar-action-btn:hover { background: #EFF6FF; border-color: #BFDBFE; }
+
+.sidebar-theme-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: #F8FAFC;
+}
+.sidebar-theme-lbl {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.theme-select {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  border-radius: 5px;
+  border: 1px solid #CBD5E1;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 0 8px;
+}
 
 .badge-mode {
   font-size: 10.5px;
@@ -1598,6 +1630,24 @@ body {
       return expr;
     }
 
+    if (st.renderer === "rule_based" && Array.isArray(st.rules) && st.rules.length > 0) {
+      const expr = ["case"];
+      let elseCol = (st.default_symbol && st.default_symbol[propKey]) || fallback;
+      let branches = 0;
+      for (const rule of st.rules) {
+        const col = (rule.symbol && rule.symbol[propKey]) || fallback;
+        if (rule.is_else || !Array.isArray(rule.filter)) {
+          elseCol = col;
+        } else {
+          expr.push(rule.filter, col);
+          branches += 1;
+        }
+      }
+      if (branches === 0) return elseCol;
+      expr.push(elseCol);
+      return expr;
+    }
+
     return fallback;
   }
 
@@ -1644,6 +1694,27 @@ body {
       const defV = resolveNum(st.default_symbol);
       vals.push(defV);
       if (vals.every((v) => v === defV)) return defV;
+      expr.push(defV);
+      return expr;
+    }
+
+    if (st.renderer === "rule_based" && Array.isArray(st.rules) && st.rules.length > 0) {
+      const expr = ["case"];
+      let defV = resolveNum(st.default_symbol);
+      const vals = [];
+      let branches = 0;
+      for (const rule of st.rules) {
+        const v = resolveNum(rule.symbol);
+        vals.push(v);
+        if (rule.is_else || !Array.isArray(rule.filter)) {
+          defV = v;
+        } else {
+          expr.push(rule.filter, v);
+          branches += 1;
+        }
+      }
+      vals.push(defV);
+      if (branches === 0 || vals.every((v) => v === defV)) return defV;
       expr.push(defV);
       return expr;
     }
@@ -1969,6 +2040,9 @@ body {
     if (Array.isArray(st.ranges)) {
       for (const r of st.ranges) if (r && r.symbol) syms.push(r.symbol);
     }
+    if (Array.isArray(st.rules)) {
+      for (const r of st.rules) if (r && r.symbol) syms.push(r.symbol);
+    }
     return syms;
   }
 
@@ -1997,6 +2071,23 @@ body {
         );
       }
       expr.push(defVal || fallbackVal);
+      return expr;
+    }
+    if (st.renderer === "rule_based" && Array.isArray(st.rules) && st.rules.length > 0) {
+      const expr = ["case"];
+      let elseVal = defVal || fallbackVal;
+      let branches = 0;
+      for (const rule of st.rules) {
+        const v = resolver(rule.symbol || st.symbol || {});
+        if (rule.is_else || !Array.isArray(rule.filter)) {
+          elseVal = v;
+        } else {
+          expr.push(rule.filter, v);
+          branches += 1;
+        }
+      }
+      if (branches === 0) return elseVal;
+      expr.push(elseVal);
       return expr;
     }
     return resolver(st.symbol || {}) || fallbackVal;
@@ -2353,6 +2444,13 @@ body {
           renderSwatchHtml(rng.symbol) + "<span>" + escapeHtml(rng.label || (rng.lower + " - " + rng.upper)) + "</span></div>"
         );
       }
+    } else if (st.renderer === "rule_based" && Array.isArray(st.rules)) {
+      for (const rule of st.rules) {
+        items.push(
+          '<div class="legend-item">' +
+          renderSwatchHtml(rule.symbol) + "<span>" + escapeHtml(rule.label || "Règle") + "</span></div>"
+        );
+      }
     } else {
       items.push(
         '<div class="legend-item">' +
@@ -2395,7 +2493,50 @@ body {
     renderSidebar();
   }
 
+  function applyMapTheme(themeName) {
+    const themes = Array.isArray(config.themes) ? config.themes : [];
+    const found = themes.find((t) => t && t.name === themeName);
+    if (!found) return;
+    const visSet = new Set(Array.isArray(found.visible_layers) ? found.visible_layers : []);
+    for (const lyr of config.layers || []) {
+      const nextVis = visSet.has(lyr.published_name);
+      applyLayerVisibility(lyr, nextVis);
+    }
+    renderSidebar();
+  }
+
+  function renderThemeSelector() {
+    const bar = document.getElementById("sidebar-theme-bar");
+    const sel = document.getElementById("theme-select");
+    const themes = Array.isArray(config.themes) ? config.themes : [];
+    if (!bar || !sel) return;
+    if (!themes.length) {
+      bar.classList.add("hidden");
+      return;
+    }
+    const prevVal = sel.value || "";
+    sel.innerHTML = '<option value="">Vue du projet</option>';
+    for (const t of themes) {
+      if (!t || !t.name) continue;
+      const opt = document.createElement("option");
+      opt.value = t.name;
+      opt.textContent = t.name;
+      sel.appendChild(opt);
+    }
+    if (prevVal && themes.some((t) => t && t.name === prevVal)) {
+      sel.value = prevVal;
+    }
+    bar.classList.remove("hidden");
+    if (!sel.dataset.wired) {
+      sel.dataset.wired = "1";
+      sel.addEventListener("change", () => {
+        if (sel.value) applyMapTheme(sel.value);
+      });
+    }
+  }
+
   function renderSidebar() {
+    renderThemeSelector();
     const container = document.getElementById("layer-tree");
     container.innerHTML = "";
     let lastGroupKey = "";
@@ -3224,19 +3365,19 @@ body {
   if (sidebarCloseBtn) sidebarCloseBtn.addEventListener("click", closeSidebarOnMobile);
   if (backdropEl) backdropEl.addEventListener("click", closeSidebarOnMobile);
 
-  document.getElementById("btn-zoom-all").addEventListener("click", zoomToAll);
+  document.getElementById("btn-zoom-all").addEventListener("click", () => zoomToAll(false));
   const btnZoomMobile = document.getElementById("btn-zoom-all-mobile");
-  if (btnZoomMobile) btnZoomMobile.addEventListener("click", zoomToAll);
+  if (btnZoomMobile) btnZoomMobile.addEventListener("click", () => zoomToAll(false));
   const btnZoomDrawer = document.getElementById("btn-zoom-all-drawer");
   if (btnZoomDrawer) btnZoomDrawer.addEventListener("click", () => {
-    zoomToAll();
+    zoomToAll(false);
     closeSidebarOnMobile();
   });
 
   // --- Live Auto-Refresh via SSE (/events) ---
   if (config.enable_live_reload && typeof EventSource !== "undefined") {
     const es = new EventSource("events");
-    es.addEventListener("sync", (ev) => {
+    es.addEventListener("sync", async (ev) => {
       let reloadRequired = false;
       try {
         const payload = JSON.parse(ev.data || "{}");
@@ -3254,6 +3395,24 @@ body {
         }
         setTimeout(() => window.location.reload(), 250);
         return;
+      }
+
+      try {
+        const cfgResp = await fetch("config.json?_v=" + encodeURIComponent(syncVersion), { cache: "no-store" });
+        if (cfgResp.ok) {
+          const nextCfg = await cfgResp.json();
+          const byPub = new Map((nextCfg.layers || []).map((l) => [l.published_name, l]));
+          for (const layer of config.layers || []) {
+            const nl = byPub.get(layer.published_name);
+            if (!nl) continue;
+            if (typeof nl.opacity === "number") applyLayerOpacity(layer, nl.opacity);
+            if (typeof nl.visible === "boolean") applyLayerVisibility(layer, nl.visible);
+          }
+          if (Array.isArray(nextCfg.themes)) config.themes = nextCfg.themes;
+          renderSidebar();
+        }
+      } catch (_cfgErr) {
+        /* ignore transient config fetch note */
       }
 
       refreshAllWmsLayers();

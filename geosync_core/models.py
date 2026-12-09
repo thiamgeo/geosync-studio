@@ -178,6 +178,7 @@ class WebGISProjectConfig:
     default_basemap: str = "osm"
     bounds: list[float] | None = None
     layers: list[WebGISLayerConfig] = field(default_factory=list)
+    themes: list[dict] = field(default_factory=list)
     enable_live_reload: bool = False
     enable_search: bool = True
     enable_measure: bool = True

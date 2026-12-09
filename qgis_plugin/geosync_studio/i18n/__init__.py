@@ -479,6 +479,20 @@ _TRANSLATIONS_EN: dict[str, str] = {
     "{count} publiée(s)": "{count} published",
     "{count} couche(s) • GeoSync Studio": "{count} layer(s) • GeoSync Studio",
     "{count} entité(s)": "{count} feature(s)",
+    "Aperçu local & Wi-Fi": "Local & Wi-Fi Preview",
+    "Diffuse votre carte sur ce PC et votre réseau Wi-Fi (symbologie exacte)": (
+        "Serves your map on this PC and Wi-Fi network (exact QGIS symbology)"
+    ),
+    "Moteur :": "Engine:",
+    "QGIS natif (symbologie exacte)": "Native QGIS (exact symbology)",
+    "GeoServer WMS (Live Sync)": "GeoServer WMS (Live Sync)",
+    "QGIS natif reproduit fidèlement toutes vos symbologies (hachures, motifs, icônes) sur le Wi-Fi local sans GeoServer.": (
+        "Native QGIS faithfully renders all your QGIS symbologies (hatches, patterns, icons) over local Wi-Fi without GeoServer."
+    ),
+    "GeoServer indisponible ou couches non publiées — mode QGIS natif activé": (
+        "GeoServer unavailable or layers not published — native QGIS mode active"
+    ),
+    "Projet QGIS": "QGIS Project",
 }
 
 

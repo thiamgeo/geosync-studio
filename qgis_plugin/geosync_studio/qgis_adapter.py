@@ -19,6 +19,7 @@ from qgis.core import (
     QgsCoordinateReferenceSystem,
     QgsCoordinateTransform,
     QgsDataSourceUri,
+    QgsExpression,
     QgsFillSymbol,
     QgsGraduatedSymbolRenderer,
     QgsLayerTreeGroup,
@@ -1546,19 +1547,203 @@ def _symbol_to_maplibre_dict(symbol) -> dict:
     return defaults
 
 
-def _extract_rule_fallback_symbol(renderer) -> dict:
-    """Extract a representative symbol from a QgsRuleBasedRenderer root rule tree."""
+def _hidden_maplibre_symbol() -> dict:
+    """Return a completely transparent fallback symbol for unmatched/disabled rules."""
+    sym = _symbol_to_maplibre_dict(None)
+    sym.update(
+        {
+            "fill_opacity": 0.0,
+            "has_fill": False,
+            "stroke_opacity": 0.0,
+            "stroke_width": 0.0,
+            "has_stroke": False,
+            "fill_pattern": "",
+            "fill_pattern_tile": "",
+            "marker_icon": "",
+            "pattern_opacity": 0.0,
+            "stroke_layers": [],
+        }
+    )
+    return sym
+
+
+def _qgis_expr_to_maplibre_filter(expr_str: str):
+    """Compile a subset of QGIS filter expressions into a MapLibre GL JS filter array."""
+    txt = (expr_str or "").strip()
+    if not txt:
+        return None
+    try:
+        expr = QgsExpression(txt)
+        if expr.hasParserError():
+            _logger.debug("QGIS rule expression parser error for '%s': %s", txt, expr.parserErrorString())
+            return None
+        root = expr.rootNode()
+        if root is None:
+            return None
+    except Exception as exc:
+        _logger.debug("Unable to parse QGIS rule expression '%s': %s", txt, exc)
+        return None
+
+    def _col_name(node) -> str | None:
+        ntype = type(node).__name__
+        if "ColumnRef" in ntype and hasattr(node, "name"):
+            return str(node.name() or "").strip()
+        return None
+
+    def _lit_val(node):
+        ntype = type(node).__name__
+        if "Literal" in ntype and hasattr(node, "value"):
+            return node.value()
+        if "UnaryOperator" in ntype and int(node.op()) == 1 and hasattr(node, "operand"):
+            inner = _lit_val(node.operand())
+            if isinstance(inner, (int, float)) and not isinstance(inner, bool):
+                return -inner
+        return _SENTINEL
+
+    _SENTINEL = object()
+
+    def _convert(node):
+        if node is None:
+            return None
+        ntype = type(node).__name__
+        if "UnaryOperator" in ntype:
+            if int(node.op()) == 0:
+                sub = _convert(node.operand())
+                return ["!", sub] if sub is not None else None
+            return None
+
+        if "InOperator" in ntype:
+            col = _col_name(node.node())
+            if not col:
+                return None
+            vals = []
+            try:
+                for item in node.list().list():
+                    v = _lit_val(item)
+                    if v is not _SENTINEL and v is not None:
+                        vals.append(str(v))
+            except Exception as exc:
+                _logger.debug("Unable to extract IN list values: %s", exc)
+                return None
+            if not vals:
+                return None
+            in_expr = ["in", ["to-string", ["coalesce", ["get", col], ""]], ["literal", vals]]
+            return ["!", in_expr] if getattr(node, "isNotIn", lambda: False)() else in_expr
+
+        if "BinaryOperator" in ntype:
+            op = int(node.op())
+            left = node.opLeft()
+            right = node.opRight()
+            if op in (0, 1):
+                c_left = _convert(left)
+                c_right = _convert(right)
+                if c_left is not None and c_right is not None:
+                    return ["any" if op == 0 else "all", c_left, c_right]
+                return c_left if op == 1 else None
+
+            col = _col_name(left)
+            lit = _lit_val(right)
+            if col is None:
+                # Try reversed literal OP column (e.g. 'val' = "col")
+                col = _col_name(right)
+                lit = _lit_val(left)
+                flip_map = {4: 5, 5: 4, 6: 7, 7: 6}
+                op = flip_map.get(op, op)
+            if not col or lit is _SENTINEL:
+                return None
+
+            if op == 13:  # IS
+                if lit is None:
+                    return ["any", ["!", ["has", col]], ["==", ["get", col], None]]
+                return ["==", ["to-string", ["coalesce", ["get", col], ""]], str(lit)]
+            if op == 14:  # IS NOT
+                if lit is None:
+                    return ["all", ["has", col], ["!=", ["get", col], None]]
+                return ["!=", ["to-string", ["coalesce", ["get", col], ""]], str(lit)]
+
+            if lit is None:
+                if op == 2:
+                    return ["any", ["!", ["has", col]], ["==", ["get", col], None]]
+                if op == 3:
+                    return ["all", ["has", col], ["!=", ["get", col], None]]
+                return None
+
+            is_num = isinstance(lit, (int, float)) and not isinstance(lit, bool)
+            cmp_map = {2: "==", 3: "!=", 4: "<=", 5: ">=", 6: "<", 7: ">"}
+            if op in cmp_map:
+                ml_op = cmp_map[op]
+                if is_num:
+                    return ["all", ["has", col], [ml_op, ["to-number", ["get", col]], float(lit)]]
+                return [ml_op, ["to-string", ["coalesce", ["get", col], ""]], str(lit)]
+
+        return None
+
+    return _convert(root)
+
+
+def _extract_rule_based_style(renderer) -> dict:
+    """Convert a QgsRuleBasedRenderer tree into a flat ordered MapLibre rule_based spec."""
+    extracted_rules: list[dict] = []
+    first_sym = None
+    else_sym = None
+
+    def _walk(rule, parent_filter: str = "") -> None:
+        nonlocal first_sym, else_sym
+        if rule is None or not rule.active():
+            return
+        cur_expr = str(rule.filterExpression() or "").strip()
+        is_else = bool(rule.isElse()) if hasattr(rule, "isElse") else False
+        if parent_filter and cur_expr and not is_else:
+            combined = f"({parent_filter}) AND ({cur_expr})"
+        else:
+            combined = cur_expr or parent_filter
+
+        sym = rule.symbol()
+        if sym is not None:
+            sym_d = _symbol_to_maplibre_dict(sym)
+            if first_sym is None:
+                first_sym = sym_d
+            if is_else:
+                else_sym = sym_d
+                extracted_rules.append(
+                    {
+                        "label": str(rule.label() or "Autre"),
+                        "filter": None,
+                        "is_else": True,
+                        "symbol": sym_d,
+                    }
+                )
+            else:
+                ml_filter = _qgis_expr_to_maplibre_filter(combined)
+                if ml_filter is not None or not combined:
+                    extracted_rules.append(
+                        {
+                            "label": str(rule.label() or combined or "Règle"),
+                            "filter": ml_filter,
+                            "is_else": False,
+                            "symbol": sym_d,
+                        }
+                    )
+
+        for child in rule.children():
+            _walk(child, "" if is_else else combined)
+
     try:
         root = renderer.rootRule()
         if root is not None:
-            for rule in root.children():
-                if rule is not None and rule.active() and rule.symbol() is not None:
-                    return _symbol_to_maplibre_dict(rule.symbol())
-            if root.symbol() is not None:
-                return _symbol_to_maplibre_dict(root.symbol())
+            for ch in root.children():
+                _walk(ch, "")
     except Exception as exc:
         _logger.debug("Unable to inspect QgsRuleBasedRenderer rules: %s", exc)
-    return _symbol_to_maplibre_dict(None)
+
+    if extracted_rules:
+        return {
+            "renderer": "rule_based",
+            "rules": extracted_rules,
+            "default_symbol": else_sym or _hidden_maplibre_symbol(),
+            "symbol": first_sym or _symbol_to_maplibre_dict(None),
+        }
+    return {"renderer": "single", "symbol": first_sym or _symbol_to_maplibre_dict(None)}
 
 
 def extract_layer_maplibre_style(layer_id: str) -> dict:
@@ -1574,6 +1759,13 @@ def extract_layer_maplibre_style(layer_id: str) -> dict:
     }
 
     renderer = layer.renderer()
+    # Unwrap wrapper renderers (e.g., InvertedPolygons, PointCluster, PointDisplacement)
+    while renderer is not None and hasattr(renderer, "embeddedRenderer") and callable(renderer.embeddedRenderer):
+        inner = renderer.embeddedRenderer()
+        if inner is None or inner is renderer:
+            break
+        renderer = inner
+
     if isinstance(renderer, QgsSingleSymbolRenderer):
         style["renderer"] = "single"
         style["symbol"] = _symbol_to_maplibre_dict(renderer.symbol())
@@ -1589,6 +1781,11 @@ def extract_layer_maplibre_style(layer_id: str) -> dict:
             val = cat.value()
             if val in (None, ""):
                 default_sym = sym_d
+            elif isinstance(val, (list, tuple)):
+                lbl = str(cat.label() or ", ".join(str(x) for x in val))
+                for sub_val in val:
+                    if sub_val not in (None, ""):
+                        cats.append({"value": str(sub_val), "label": lbl, "symbol": sym_d})
             else:
                 cats.append(
                     {
@@ -1598,8 +1795,8 @@ def extract_layer_maplibre_style(layer_id: str) -> dict:
                     }
                 )
         style["categories"] = cats
-        style["default_symbol"] = default_sym or (cats[0]["symbol"] if cats else _symbol_to_maplibre_dict(None))
-        style["symbol"] = style["default_symbol"]
+        style["default_symbol"] = default_sym or _hidden_maplibre_symbol()
+        style["symbol"] = cats[0]["symbol"] if cats else (default_sym or _symbol_to_maplibre_dict(None))
     elif isinstance(renderer, QgsGraduatedSymbolRenderer):
         style["renderer"] = "graduated"
         style["field"] = str(renderer.classAttribute() or "")
@@ -1616,10 +1813,11 @@ def extract_layer_maplibre_style(layer_id: str) -> dict:
                 }
             )
         style["ranges"] = ranges
-        style["default_symbol"] = ranges[0]["symbol"] if ranges else _symbol_to_maplibre_dict(None)
-        style["symbol"] = style["default_symbol"]
+        style["default_symbol"] = _hidden_maplibre_symbol()
+        style["symbol"] = ranges[0]["symbol"] if ranges else _symbol_to_maplibre_dict(None)
     elif isinstance(renderer, QgsRuleBasedRenderer):
-        style["symbol"] = _extract_rule_fallback_symbol(renderer)
+        rule_spec = _extract_rule_based_style(renderer)
+        style.update(rule_spec)
     else:
         try:
             style["symbol"] = _symbol_to_maplibre_dict(renderer.symbol())
@@ -1652,6 +1850,34 @@ def extract_layer_maplibre_style(layer_id: str) -> dict:
         _logger.debug("Label extraction skipped for %s: %s", layer_id, exc)
 
     return style
+
+
+def extract_project_map_themes() -> list[dict]:
+    """Extract QGIS Map Themes (name + visible published layer names)."""
+    themes: list[dict] = []
+    try:
+        proj = QgsProject.instance()
+        mtc = proj.mapThemeCollection() if hasattr(proj, "mapThemeCollection") else None
+        if mtc is None:
+            return themes
+        id_to_pub = {
+            lid: sanitize_identifier(lyr.name())
+            for lid, lyr in proj.mapLayers().items()
+            if lyr is not None and lyr.isValid()
+        }
+        for theme_name in mtc.mapThemes():
+            vis_ids = list(mtc.mapThemeVisibleLayerIds(theme_name) or [])
+            vis_pubs = []
+            seen = set()
+            for lid in vis_ids:
+                pub = id_to_pub.get(lid)
+                if pub and pub not in seen:
+                    seen.add(pub)
+                    vis_pubs.append(pub)
+            themes.append({"name": str(theme_name), "visible_layers": vis_pubs})
+    except Exception as exc:
+        _logger.debug("Unable to extract QGIS map themes: %s", exc)
+    return themes
 
 
 def save_geonode_settings(cfg: GeoNodeConfig) -> None:

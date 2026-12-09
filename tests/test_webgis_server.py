@@ -140,6 +140,25 @@ class TestWebGISServer(unittest.TestCase):
                 stub_httpd.shutdown()
                 stub_httpd.server_close()
 
+    def test_get_lan_ip_prefers_private_wifi_ipv4_without_internet(self) -> None:
+        from unittest.mock import MagicMock, patch
+        from geosync_core.webgis_server import get_lan_ip
+
+        mock_sock = MagicMock()
+        mock_sock.connect.side_effect = OSError("No route to host")
+        fake_addrs = [
+            (2, 1, 6, "", ("127.0.0.1", 0)),
+            (2, 1, 6, "", ("169.254.10.2", 0)),
+            (2, 1, 6, "", ("10.0.0.5", 0)),
+            (2, 1, 6, "", ("192.168.1.42", 0)),
+        ]
+        with (
+            patch("geosync_core.webgis_server.socket.socket", return_value=mock_sock),
+            patch("geosync_core.webgis_server.socket.getaddrinfo", return_value=fake_addrs),
+        ):
+            ip = get_lan_ip()
+        self.assertEqual(ip, "192.168.1.42")
+
 
 if __name__ == "__main__":
     unittest.main()

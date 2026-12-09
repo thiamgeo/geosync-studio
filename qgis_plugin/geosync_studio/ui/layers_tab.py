@@ -416,15 +416,17 @@ class LayersTab(QWidget):
             row_l.setContentsMargins(8, 6, 8, 6)
             row_l.setSpacing(8)
 
-            dot_color = {"ok": "#10B981", "warning": "#D97706", "error": "#DC2626"}.get(
-                issue.severity, "#64748B"
-            )
-            badge = QLabel("●")
-            badge.setTextFormat(QT_PLAIN_TEXT)
-            badge.setStyleSheet(
-                f"color: {dot_color}; font-size: 11px; border: none; background: transparent;"
-            )
-            row_l.addWidget(badge, 0)
+            icon_name = {
+                "ok": "status-ok.svg",
+                "warning": "status-warning.svg",
+                "error": "status-error.svg",
+            }.get(issue.severity, "status-neutral.svg")
+            badge = QLabel()
+            pix = load_svg_icon(icon_name).pixmap(14, 14)
+            if not pix.isNull():
+                badge.setPixmap(pix)
+            badge.setStyleSheet("border: none; background: transparent;")
+            row_l.addWidget(badge, 0, QT_ALIGN_VCENTER)
 
             msg_html = safe_html(issue.message)
             if issue.fix_hint and issue.severity != "ok":
@@ -449,6 +451,31 @@ class LayersTab(QWidget):
                 row_l.addWidget(fix_btn, 0)
 
             self.diag_list_layout.addWidget(row_frame)
+
+    def apply_profile_layers(self, profile_layers: list[dict]) -> None:
+        """Restore layer selection and published names from a .geosync.json team profile."""
+        by_name = {
+            str(entry.get("name") or ""): entry
+            for entry in (profile_layers or [])
+            if isinstance(entry, dict) and entry.get("name")
+        }
+        if not by_name:
+            return
+        changed = False
+        for lyr in self._layers:
+            entry = by_name.get(lyr.name)
+            if entry is None:
+                continue
+            if "selected" in entry:
+                lyr.selected = bool(entry["selected"])
+                changed = True
+            if entry.get("published_name"):
+                lyr.published_name = str(entry["published_name"]).strip()
+                changed = True
+        if changed:
+            self._populate_table()
+            self._update_card_title()
+            self.layers_changed.emit()
 
     def _apply_fix(self, issue: DiagnosticIssue) -> None:
         try:

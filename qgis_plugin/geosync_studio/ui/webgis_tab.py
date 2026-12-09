@@ -382,13 +382,29 @@ class WebGISTab(QWidget):
         self.cf_card.body_layout.addLayout(exp_row)
         layout.addWidget(self.cf_card)
 
-        # --- Card 3: Local / Wi-Fi Live Server (GeoServer mode) ---
+        # --- Card 3: Local / Wi-Fi Live Server ---
         self.lan_card = CardFrame(
-            tr("Aperçu local & Wi-Fi (GeoServer)"),
-            tr("Diffuse votre carte GeoServer sur ce PC et votre réseau Wi-Fi"),
+            tr("Aperçu local & Wi-Fi"),
+            tr("Diffuse votre carte sur ce PC et votre réseau Wi-Fi (symbologie exacte)"),
         )
         self.lan_status_badge = StatusBadge(tr("Arrêté"), "neutral", compact=True)
         self.lan_card.header_layout.addWidget(self.lan_status_badge, 0)
+
+        lan_src_row = QHBoxLayout()
+        lan_src_row.setSpacing(8)
+        lan_src_row.addWidget(FieldLabel(tr("Moteur :")), 0, QT_ALIGN_VCENTER)
+        self.lan_source_combo = QComboBox()
+        self.lan_source_combo.addItem(tr("QGIS natif (symbologie exacte)"), "standalone")
+        self.lan_source_combo.addItem(tr("GeoServer WMS (Live Sync)"), "geoserver")
+        self.lan_source_combo.setToolTip(
+            tr(
+                "QGIS natif reproduit fidèlement toutes vos symbologies (hachures, motifs, icônes) "
+                "sur le Wi-Fi local sans GeoServer."
+            )
+        )
+        self.lan_source_combo.currentIndexChanged.connect(self._on_lan_source_changed)
+        lan_src_row.addWidget(self.lan_source_combo, 1)
+        self.lan_card.body_layout.addLayout(lan_src_row)
 
         port_row = QHBoxLayout()
         port_row.setSpacing(8)
@@ -556,7 +572,7 @@ class WebGISTab(QWidget):
         cfg = qgis_adapter.load_cloudflare_settings()
         self.cf_token_edit.setText(cfg.api_token)
         self.cf_account_edit.setText(cfg.account_id)
-        proj_title = tr(qgis_adapter.get_project_title())
+        proj_title = qgis_adapter.get_project_title() or tr("Projet QGIS")
         self.title_edit.blockSignals(True)
         self.title_edit.setText(proj_title)
         self.title_edit.blockSignals(False)
@@ -568,8 +584,30 @@ class WebGISTab(QWidget):
         self.cf_auto_sync_chk.blockSignals(True)
         self.cf_auto_sync_chk.setChecked(auto_enabled)
         self.cf_auto_sync_chk.blockSignals(False)
+        lan_mode = str(QSettings().value("GeoSyncStudio/lan_source_mode", "standalone") or "standalone").strip()
+        lan_idx = self.lan_source_combo.findData(lan_mode)
+        if lan_idx >= 0:
+            self.lan_source_combo.blockSignals(True)
+            self.lan_source_combo.setCurrentIndex(lan_idx)
+            self.lan_source_combo.blockSignals(False)
         self._update_slug_preview()
         self._refresh_share_card()
+        self._last_synced_fingerprint = self._compute_webgis_fingerprint()
+
+    def _on_lan_source_changed(self) -> None:
+        mode_val = str(self.lan_source_combo.currentData() or "standalone")
+        QSettings().setValue("GeoSyncStudio/lan_source_mode", mode_val)
+
+    def refresh_project_title(self) -> None:
+        """Refresh the WebGIS title/slug when a different QGIS project is loaded."""
+        proj_title = qgis_adapter.get_project_title() or tr("Projet QGIS")
+        self.title_edit.blockSignals(True)
+        self.title_edit.setText(proj_title)
+        self.title_edit.blockSignals(False)
+        self.cf_project_edit.setText(sanitize_project_name(proj_title))
+        self._update_slug_preview()
+        self._session_exported_layer_ids.clear()
+        self._geojson_meta_cache.clear()
         self._last_synced_fingerprint = self._compute_webgis_fingerprint()
 
     def _update_slug_preview(self) -> None:
@@ -842,8 +880,9 @@ class WebGISTab(QWidget):
             else:
                 is_pending_dirty = lyr.layer_id in self._pending_cf_data_dirty_ids
                 sig_matches = bool(prev_entry and prev_entry.get("sig") == cur_sig)
-                session_ok = cur_sig.get("is_file") or (lyr.layer_id in self._session_exported_layer_ids)
-                can_reuse_existing = (not is_pending_dirty) and sig_matches and bool(session_ok)
+                # Always re-export non-file (PostGIS / memory) layers on manual runs so geometry/attribute
+                # edits with unchanged feature counts are never served stale.
+                can_reuse_existing = (not is_pending_dirty) and bool(cur_sig.get("is_file")) and sig_matches
 
             reused_urls: list[str] = []
             if can_reuse_existing and existing_gz and max_asset_bytes is not None:
@@ -895,6 +934,7 @@ class WebGISTab(QWidget):
                 )
             )
 
+        themes = qgis_adapter.extract_project_map_themes()
         cfg = WebGISProjectConfig(
             title=self.title_edit.text().strip() or qgis_adapter.get_project_title(),
             subtitle=tr("{count} couche(s) • GeoSync Studio", count=len(web_layers)),
@@ -902,6 +942,7 @@ class WebGISTab(QWidget):
             default_basemap=str(self.basemap_combo.currentData() or "osm"),
             bounds=self._merge_bounds(bounds_list),
             layers=web_layers,
+            themes=themes,
             enable_live_reload=bool(enable_live_reload),
             enable_search=self.chk_search.isChecked(),
             enable_measure=self.chk_measure.isChecked(),
@@ -974,6 +1015,7 @@ class WebGISTab(QWidget):
                 )
             )
 
+        themes = qgis_adapter.extract_project_map_themes()
         cfg = WebGISProjectConfig(
             title=self.title_edit.text().strip() or qgis_adapter.get_project_title(),
             subtitle=f"GeoServer ({ws}) • Live Sync",
@@ -981,6 +1023,7 @@ class WebGISTab(QWidget):
             default_basemap=str(self.basemap_combo.currentData() or "osm"),
             bounds=self._merge_bounds(bounds_list),
             layers=web_layers,
+            themes=themes,
             enable_live_reload=True,
             enable_search=self.chk_search.isChecked(),
             enable_measure=self.chk_measure.isChecked(),
@@ -1162,7 +1205,29 @@ class WebGISTab(QWidget):
             gs_cfg = self.connection_tab.get_geoserver_config()
             ws = (gs_cfg.workspace or "").strip()
             base_dist = Path(qgis_adapter.get_webgis_build_dir())
-            if gs_cfg.normalized_url() and ws:
+            wanted_mode = str(self.lan_source_combo.currentData() or "standalone")
+            fallback_note = ""
+
+            use_geoserver = False
+            if wanted_mode == "geoserver" and gs_cfg.normalized_url() and ws:
+                try:
+                    with GeoServerClient(gs_cfg) as client:
+                        client.test_connection()
+                        published = set(client.list_layers(ws))
+                    selected = self.layers_tab.get_selected_layers() or self.layers_tab.get_layers()
+                    sel_pubs = {sanitize_identifier(lyr.published_name or lyr.name) for lyr in selected}
+                    if published & sel_pubs:
+                        use_geoserver = True
+                except Exception as exc:
+                    _logger.debug("GeoServer unavailable for local HTTP preview, falling back to native QGIS: %s", exc)
+                if not use_geoserver:
+                    fallback_note = tr("GeoServer indisponible ou couches non publiées — mode QGIS natif activé")
+
+            if use_geoserver:
+                try:
+                    self._sync_geoserver_styles_fast([])
+                except Exception as exc:
+                    _logger.debug("Initial SLD sync before local GeoServer preview note: %s", exc)
                 dist_dir = base_dist / "geoserver_live"
                 self.build_geoserver_bundle(dist_dir)
                 self._server_mode = "geoserver"
@@ -1191,7 +1256,7 @@ class WebGISTab(QWidget):
             self.lan_toggle_btn.setIcon(load_svg_icon("stop-red.svg"))
             self.lan_toggle_btn.style().unpolish(self.lan_toggle_btn)
             self.lan_toggle_btn.style().polish(self.lan_toggle_btn)
-            self._set_lan_status("ok", tr("En direct • :{port}", port=self._server.port))
+            self._set_lan_status("ok", tr("En direct • :{port}", port=self._server.port), fallback_note)
             self.live_sync_lbl.setText(tr("Synchro en direct active"))
             self.live_sync_lbl.setStyleSheet("color: #059669; font-size: 11px; font-weight: 600;")
         except Exception as exc:

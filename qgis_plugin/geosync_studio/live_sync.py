@@ -154,6 +154,18 @@ class AutoSyncController(QObject):
         except Exception as exc:
             _logger.debug("Unable to attach layerTreeRoot signals: %s", exc)
 
+        try:
+            if hasattr(proj, "mapThemeCollection"):
+                mtc = proj.mapThemeCollection()
+                if _is_qobj_alive(mtc) and hasattr(mtc, "mapThemesChanged"):
+                    def _theme_slot(*_args):
+                        self._mark_order_dirty()
+
+                    mtc.mapThemesChanged.connect(_theme_slot)
+                    self._project_connections.append((mtc, "mapThemesChanged", _theme_slot))
+        except Exception as exc:
+            _logger.debug("Unable to attach mapThemesChanged signal: %s", exc)
+
         if self._watch_all_layers:
             if hasattr(proj, "layersWillBeRemoved"):
                 try:

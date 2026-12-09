@@ -236,7 +236,11 @@ class StyleEngine:
             "pentagon": '<polygon points="12,2 21.5,9 17.9,20.5 6.1,20.5 2.5,9"',
             "hexagon": '<polygon points="12,2 20.7,7 20.7,17 12,22 3.3,17 3.3,7"',
             "half_square": '<rect x="2" y="2" width="10" height="20"',
+            "quarter_square": '<rect x="12" y="2" width="10" height="10"',
             "quarter_circle": '<path d="M12,12 L12,2 A10,10 0 0,1 22,12 Z"',
+            "semi_circle": '<path d="M2,12 A10,10 0 0,1 22,12 Z"',
+            "right_half_triangle": '<polygon points="12,2 22,20 12,20"',
+            "left_half_triangle": '<polygon points="12,2 12,20 2,20"',
             "cross_fill": '<polygon points="9,2 15,2 15,9 22,9 22,15 15,15 15,22 9,22 9,15 2,15 2,9 9,9"',
         }
         geom_tag = shapes.get(shape_name, shapes["diamond"])
@@ -402,7 +406,18 @@ class StyleEngine:
             "equilateral_triangle": "triangle",
             "regular_star": "star",
         }
-        custom_shapes = {"diamond", "pentagon", "hexagon", "half_square", "quarter_circle", "cross_fill"}
+        custom_shapes = {
+            "diamond",
+            "pentagon",
+            "hexagon",
+            "half_square",
+            "quarter_square",
+            "quarter_circle",
+            "semi_circle",
+            "right_half_triangle",
+            "left_half_triangle",
+            "cross_fill",
+        }
 
         for graphic in list(root.iter()):
             if self._local_tag(graphic.tag) != "Graphic":
@@ -480,6 +495,24 @@ class StyleEngine:
                 self._replace_mark_with_svg(
                     graphic, mark_elem, wkn, svg_txt, svg_assets, used_names, default_size=12.0
                 )
+
+    def _sanitize_sld_strokes(self, root: ET.Element) -> None:
+        """Normalize stroke-dasharray values (GeoServer rejects commas and <=0 segments)."""
+        for elem in root.iter():
+            if self._local_tag(elem.tag) not in ("SvgParameter", "CssParameter"):
+                continue
+            if elem.attrib.get("name") != "stroke-dasharray" or not elem.text:
+                continue
+            tokens = [t.strip() for t in elem.text.replace(",", " ").split() if t.strip()]
+            cleaned: list[str] = []
+            for tok in tokens:
+                try:
+                    val = float(tok)
+                    cleaned.append(f"{round(max(0.5, val), 3):g}")
+                except ValueError:
+                    cleaned.append("2")
+            if cleaned:
+                elem.text = " ".join(cleaned)
 
     def prepare_sld(
         self,
@@ -581,6 +614,7 @@ class StyleEngine:
 
         # Normalize QGIS WellKnownName hatches, brushes & custom shapes for GeoServer SLD
         self._normalize_geoserver_marks(root, svg_assets, used_names)
+        self._sanitize_sld_strokes(root)
 
         # Apply global layer opacity if < 1.0 and clean GeoServer label deduplication options
         self._apply_layer_opacity(root, layer_opacity)

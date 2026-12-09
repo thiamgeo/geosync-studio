@@ -524,6 +524,51 @@ class TestWebGISBuilder(unittest.TestCase):
             self.assertEqual(sym["marker_icon_pixel_ratio"], 2)
             self.assertEqual(len(sym["stroke_layers"]), 2)
 
+    def test_rule_based_styles_and_qgis_map_themes_rendered_in_bundle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            gj = tmp / "zones.geojson"
+            gj.write_text('{"type":"FeatureCollection","features":[]}', encoding="utf-8")
+            cfg = WebGISProjectConfig(
+                title="Themes & Rules",
+                mode="standalone",
+                themes=[{"name": "Vue Routes", "visible_layers": ["zones"]}],
+                layers=[
+                    WebGISLayerConfig(
+                        id="z1",
+                        name="Zones",
+                        published_name="zones",
+                        mode="geojson",
+                        geometry_type="polygon",
+                        style={
+                            "renderer": "rule_based",
+                            "default_symbol": {"fill_opacity": 0.0, "has_fill": False, "stroke_opacity": 0.0},
+                            "rules": [
+                                {
+                                    "label": "Grandes",
+                                    "filter": ["all", ["has", "area"], [">=", ["to-number", ["get", "area"]], 100.0]],
+                                    "is_else": False,
+                                    "symbol": {"fill_color": "#16a34a", "fill_opacity": 0.8, "has_fill": True, "stroke_color": "#14532d"},
+                                }
+                            ],
+                            "symbol": {"fill_color": "#16a34a", "fill_opacity": 0.8, "has_fill": True},
+                        },
+                    )
+                ],
+            )
+            out_dir = WebGISBuilder().build(cfg, tmp / "dist", geojson_sources={"zones": gj})
+            parsed = json.loads((out_dir / "config.json").read_text(encoding="utf-8"))
+            self.assertEqual(parsed["themes"], [{"name": "Vue Routes", "visible_layers": ["zones"]}])
+            self.assertEqual(parsed["layers"][0]["style"]["renderer"], "rule_based")
+
+            html_txt = (out_dir / "index.html").read_text(encoding="utf-8")
+            self.assertIn("theme-select", html_txt)
+            app_js = (out_dir / "app.js").read_text(encoding="utf-8")
+            self.assertIn("applyMapTheme", app_js)
+            self.assertIn("renderThemeSelector", app_js)
+            self.assertIn("() => zoomToAll(false)", app_js)
+            self.assertIn('st.renderer === "rule_based"', app_js)
+
 
 if __name__ == "__main__":
     unittest.main()

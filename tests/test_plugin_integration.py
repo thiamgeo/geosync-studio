@@ -657,9 +657,88 @@ class TestPluginIntegration(unittest.TestCase):
             self.assertEqual(len(st_road["stroke_layers"]), 2)
             self.assertEqual(st_road["stroke_layers"][0]["color"].lower(), "#000000")
             self.assertEqual(st_road["stroke_layers"][1]["color"].lower(), "#facc15")
+
+            # 9. Unchecked categories stay hidden via transparent default_symbol
+            cat_disabled = QgsCategorizedSymbolRenderer(
+                "cls",
+                [
+                    QgsRendererCategory("A", QgsFillSymbol.createSimple({"color": "#2563EB"}), "A", True),
+                    QgsRendererCategory("B", QgsFillSymbol.createSimple({"color": "#EF4444"}), "B", False),
+                ],
+            )
+            vl_cat.setRenderer(cat_disabled)
+            st_cd = extract_layer_maplibre_style(vl_cat.id())
+            self.assertEqual(len(st_cd["categories"]), 1)
+            self.assertEqual(st_cd["default_symbol"]["fill_opacity"], 0.0)
+            self.assertFalse(st_cd["default_symbol"]["has_fill"])
+
+            # 10. QgsRuleBasedRenderer + InvertedPolygonRenderer wrapper unwrapping
+            from qgis.core import QgsInvertedPolygonRenderer, QgsRuleBasedRenderer
+
+            root_rule = QgsRuleBasedRenderer.Rule(None)
+            r1 = QgsRuleBasedRenderer.Rule(
+                QgsFillSymbol.createSimple({"color": "#16a34a"}),
+                filterExp='"cls" = \'forest\'',
+                label="Forest",
+            )
+            r2 = QgsRuleBasedRenderer.Rule(
+                QgsFillSymbol.createSimple({"color": "#f59e0b"}),
+                filterExp='"pop" >= 500 AND "cls" IN (\'town\', \'city\')',
+                label="Urban",
+            )
+            root_rule.appendChild(r1)
+            root_rule.appendChild(r2)
+            vl_cat.setRenderer(QgsInvertedPolygonRenderer(QgsRuleBasedRenderer(root_rule)))
+            st_rb = extract_layer_maplibre_style(vl_cat.id())
+            self.assertEqual(st_rb["renderer"], "rule_based")
+            self.assertEqual(len(st_rb["rules"]), 2)
+            self.assertEqual(st_rb["rules"][0]["filter"][0], "==")
+            self.assertEqual(st_rb["rules"][1]["filter"][0], "all")
         finally:
             for lid in created_ids:
                 QgsProject.instance().removeMapLayer(lid)
+
+    def test_wifi_local_server_fallback_and_profile_layers_restore(self) -> None:
+        """Verify local HTTP Wi-Fi defaults to exact QGIS native mode and profile restores layer checkboxes."""
+        if not (QGIS_PLUGINS_DIR / "geosync_studio" / "__init__.py").is_file():
+            self.skipTest("Dev junction not present in QGIS plugins folder")
+
+        from qgis.core import QgsVectorLayer, QgsProject
+        from qgis.PyQt.QtWidgets import QMainWindow
+        import geosync_studio
+
+        vl = QgsVectorLayer("Polygon?crs=EPSG:4326&field=id:integer", "AuditLayer", "memory")
+        QgsProject.instance().addMapLayer(vl)
+        main_win = QMainWindow()
+        iface = _FakeIface(main_win)
+        plugin = geosync_studio.classFactory(iface)
+        plugin.initGui()
+        try:
+            dock = plugin.dock
+            self.assertEqual(dock.webgis_tab.lan_source_combo.currentData(), "standalone")
+
+            # Applying team profile restores per-layer selection & published name
+            prof = dock.collect_team_profile()
+            for entry in prof["layers"]:
+                if entry["name"] == "AuditLayer":
+                    entry["selected"] = False
+                    entry["published_name"] = "audit_custom"
+            dock.apply_team_profile(prof)
+            restored = next(l for l in dock.layers_tab.get_layers() if l.name == "AuditLayer")
+            self.assertFalse(restored.selected)
+            self.assertEqual(restored.published_name, "audit_custom")
+
+            # Re-enable layer & launch local Wi-Fi server cleanly in standalone exact-symbology mode
+            restored.selected = True
+            dock.webgis_tab.toggle_local_server()
+            self.assertIsNotNone(dock.webgis_tab._server)
+            self.assertTrue(dock.webgis_tab._server.is_running)
+            self.assertEqual(dock.webgis_tab._server_mode, "standalone")
+            dock.webgis_tab._stop_local_server()
+        finally:
+            QgsProject.instance().removeMapLayer(vl.id())
+            plugin.unload()
+            main_win.deleteLater()
 
 
 if __name__ == "__main__":
