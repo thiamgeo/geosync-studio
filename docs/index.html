@@ -255,41 +255,42 @@
 
         <h3 id="cloudflare-token">Configuration du Token API Cloudflare</h3>
         <p>
-          Pour publier une carte 24h/24 sur Cloudflare Pages, créez un jeton API personnalisé limité aux <strong>deux seules permissions</strong> suivantes. Cochez chaque étape ci-dessous au fur et à mesure dans votre navigateur :
+          Pour publier une carte 24h/24 sur Cloudflare Pages, créez un jeton API personnalisé limité aux <strong>deux seules cases</strong>
+          suivantes dans la nouvelle interface Cloudflare. Cochez chaque étape ci-dessous au fur et à mesure dans votre navigateur :
         </p>
 
         <ul class="token-checklist">
           <li class="check-item"><label><input type="checkbox" /><span>1. Créer ou ouvrir votre compte gratuit sur <a href="https://dash.cloudflare.com/sign-up" target="_blank" rel="noopener noreferrer">dash.cloudflare.com</a>.</span></label></li>
-          <li class="check-item"><label><input type="checkbox" /><span>2. Ouvrir <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noopener noreferrer">API Tokens &rarr; Create Token &rarr; Create Custom Token</a>.</span></label></li>
-          <li class="check-item"><label><input type="checkbox" /><span>3. Saisir un nom de jeton (par exemple <code>GeoSync Studio QGIS</code>).</span></label></li>
-          <li class="check-item"><label><input type="checkbox" /><span>4. Dans <strong>Permissions</strong>, ajouter la ligne obligatoire : <code>Account</code> | <code>Cloudflare Pages</code> | <code>Edit</code>.</span></label></li>
-          <li class="check-item"><label><input type="checkbox" /><span>5. Cliquer sur <strong>+ Add more</strong> et ajouter la ligne recommandée : <code>Account</code> | <code>Account Settings</code> | <code>Read</code>.</span></label></li>
-          <li class="check-item"><label><input type="checkbox" /><span>6. Laisser toutes les autres permissions (DNS, Zone, Workers, Billing, R2, etc.) non sélectionnées.</span></label></li>
-          <li class="check-item"><label><input type="checkbox" /><span>7. Dans <strong>Account Resources</strong>, conserver <code>Include</code> &rarr; <code>All accounts</code> (ou sélectionner votre compte).</span></label></li>
-          <li class="check-item"><label><input type="checkbox" /><span>8. Cliquer sur <strong>Continue to summary</strong> puis <strong>Create Token</strong>, et copier la clé affichée.</span></label></li>
-          <li class="check-item"><label><input type="checkbox" /><span>9. Coller le jeton dans QGIS (<strong>Étape 4 &rarr; Token API Cloudflare</strong>), puis cliquer sur <strong>Auto-détecter</strong> pour remplir automatiquement l'Account ID.</span></label></li>
+          <li class="check-item"><label><input type="checkbox" /><span>2. Ouvrir <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noopener noreferrer">dash.cloudflare.com/profile/api-tokens</a> puis cliquer sur <strong>+ Create token</strong>.</span></label></li>
+          <li class="check-item"><label><input type="checkbox" /><span>3. Saisir un nom dans <strong>Token name</strong> (ex. <code>GeoSync Studio QGIS</code>), puis sous <strong>Policies</strong>, cliquer sur <strong>Start from scratch</strong> (<code>Custom</code>) &rarr; <strong>Start with an Account policy</strong>.</span></label></li>
+          <li class="check-item"><label><input type="checkbox" /><span>4. Dans <strong>Edit Account policy</strong>, laisser <code>Include</code> &rarr; <code>All accounts</code> (ou sélectionner votre compte).</span></label></li>
+          <li class="check-item"><label><input type="checkbox" /><span>5. Dans la barre de recherche <strong>Permissions</strong>, taper <code>Cloudflare Pages</code>, puis sous <strong>Developer Platform</strong>, cocher <strong>Edit</strong> sur la ligne <strong>Cloudflare Pages</strong>.</span></label></li>
+          <li class="check-item"><label><input type="checkbox" /><span>6. Effacer la recherche, taper <code>Account Settings</code>, puis sous <strong>Account &amp; Billing</strong>, cocher <strong>Read</strong> sur la ligne <strong>Account Settings</strong>.</span></label></li>
+          <li class="check-item"><label><input type="checkbox" /><span>7. Laisser toutes les autres permissions décochées (DNS, Zone, Workers, Billing, R2, etc.).</span></label></li>
+          <li class="check-item"><label><input type="checkbox" /><span>8. Descendre en bas de page, cliquer sur <strong>Continue to summary</strong>, vérifier les deux lignes affichées puis cliquer sur <strong>Create Token</strong> et copier la clé.</span></label></li>
+          <li class="check-item"><label><input type="checkbox" /><span>9. Coller la clé dans QGIS (<strong>Étape 4 &rarr; Token API Cloudflare</strong>) puis cliquer sur <strong>Auto-détecter</strong> pour remplir automatiquement l'Account ID.</span></label></li>
         </ul>
 
         <table>
           <thead>
             <tr>
-              <th>Portée (Colonne 1)</th>
-              <th>Ressource (Colonne 2)</th>
-              <th>Autorisation (Colonne 3)</th>
+              <th>Catégorie Cloudflare</th>
+              <th>Permission</th>
+              <th>Case à cocher</th>
               <th>Statut</th>
               <th>Rôle dans GeoSync Studio</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td><code>Account</code></td>
+              <td><code>Developer Platform</code></td>
               <td><code>Cloudflare Pages</code></td>
               <td><code>Edit</code></td>
               <td><span class="req-tag">Obligatoire</span></td>
               <td>Crée le projet <code>.pages.dev</code>, envoie les fichiers GZIP/GeoJSON et publie la carte.</td>
             </tr>
             <tr>
-              <td><code>Account</code></td>
+              <td><code>Account &amp; Billing</code></td>
               <td><code>Account Settings</code></td>
               <td><code>Read</code></td>
               <td><span class="rec-tag">Recommandé</span></td>
@@ -298,13 +299,33 @@
           </tbody>
         </table>
 
+        <div class="figure">
+          <img src="screenshots/cf_step1_start_from_scratch.png" alt="Cloudflare étape 1 : saisir le nom du token et cliquer sur Start from scratch" />
+          <div class="figcaption">Étape A — Saisir le nom du token (1) et cliquer sur <code>Start from scratch</code> (2) &rarr; <code>Start with an Account policy</code>.</div>
+        </div>
+
+        <div class="figure">
+          <img src="screenshots/cf_step2_cloudflare_pages_edit.png" alt="Cloudflare étape 2 : rechercher Cloudflare Pages et cocher Edit sous Developer Platform" />
+          <div class="figcaption">Étape B — Conserver <code>All accounts</code> (1), rechercher <code>Cloudflare Pages</code> (2) et cocher <code>Edit</code> sous <code>Developer Platform</code> (3).</div>
+        </div>
+
+        <div class="figure">
+          <img src="screenshots/cf_step3_account_settings_read.png" alt="Cloudflare étape 3 : rechercher Account Settings et cocher Read sous Account &amp; Billing" />
+          <div class="figcaption">Étape C — Rechercher <code>Account Settings</code> (1) et cocher <code>Read</code> sous <code>Account &amp; Billing</code> (2).</div>
+        </div>
+
+        <div class="figure">
+          <img src="screenshots/cf_step4_token_summary.png" alt="Cloudflare étape 4 : vérifier les 2 permissions dans Token Summary puis cliquer sur Create Token" />
+          <div class="figcaption">Étape D — Vérifier les 2 permissions dans le résumé (1) puis cliquer sur <code>Create Token</code> (2).</div>
+        </div>
+
         <div class="admonition warning">
           <p class="admonition-title">Attention — Ne cochez pas toutes les autorisations Cloudflare</p>
           <div class="admonition-body">
             <p>
-              Si vous sélectionnez toutes les permissions (<em>Read</em> / <em>Edit</em> sur toutes les ressources), le déploiement fonctionnera
+              Si vous utilisez le modèle <em>Read all resources</em> ou cochez toutes les permissions (<em>Read</em> / <em>Edit</em>), le déploiement fonctionnera
               car le jeton inclut de fait <code>Cloudflare Pages : Edit</code> et <code>Account Settings : Read</code>. En revanche, ce jeton
-              donne un accès complet inutile à tout votre compte Cloudflare. Utilisez de préférence un jeton restreint aux deux lignes du tableau ci-dessus.
+              donne un accès complet inutile à tout votre compte Cloudflare. Utilisez de préférence un jeton restreint aux deux cases du tableau ci-dessus.
             </p>
           </div>
         </div>

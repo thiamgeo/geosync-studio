@@ -269,14 +269,13 @@ class WebGISTab(QWidget):
         self.cf_guide = CollapsibleGuideBox(
             tr("Comment obtenir un Token gratuit ? (1 min)"),
             tr(
-                '1. <a href="https://dash.cloudflare.com/sign-up">Créer un compte Cloudflare gratuit</a><br/>'
-                '2. Ouvrez <a href="https://dash.cloudflare.com/profile/api-tokens">API Tokens → Create Token → Create Custom Token</a> '
-                'et sélectionnez <b>uniquement ces 2 permissions</b> :<br/>'
-                '&nbsp;&nbsp;☑ <b>Account → Cloudflare Pages → Edit</b> <i>(obligatoire : publication)</i><br/>'
-                '&nbsp;&nbsp;☑ <b>Account → Account Settings → Read</b> <i>(recommandé : auto-détection Account ID)</i><br/>'
-                '&nbsp;&nbsp;☐ Ne cochez aucune autre permission (DNS, Zone, Workers, Billing...).<br/>'
-                '3. Collez le Token ci-dessous puis cliquez sur <b>Auto-détecter</b>. '
-                '<a href="https://thiamgeo.github.io/geosync-studio/#cloudflare-token">Guide complet ↗</a>'
+                '1. Ouvrez <a href="https://dash.cloudflare.com/profile/api-tokens">Cloudflare API Tokens</a> → <b>+ Create token</b>.<br/>'
+                '2. Saisissez un nom, puis cliquez sur <b>Start from scratch (Custom)</b> → <b>Start with an Account policy</b>.<br/>'
+                '3. Dans la barre de recherche <i>Permissions</i>, cochez <b>uniquement ces 2 cases</b> :<br/>'
+                '&nbsp;&nbsp;☑ <i>Developer Platform</i> → <b>Cloudflare Pages : Edit</b> <i>(obligatoire)</i><br/>'
+                '&nbsp;&nbsp;☑ <i>Account &amp; Billing</i> → <b>Account Settings : Read</b> <i>(auto-détection Account ID)</i><br/>'
+                '4. Cliquez sur <b>Continue to summary</b> → <b>Create Token</b>, collez-le ici puis cliquez sur <b>Auto-détecter</b>. '
+                '<a href="https://thiamgeo.github.io/geosync-studio/#cloudflare-token">Guide illustré ↗</a>'
             ),
             collapsed=True,
             subtle=True,
