@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import math
 import os
 import tempfile
 from pathlib import Path
@@ -28,7 +29,9 @@ from qgis.core import (
     QgsProject,
     QgsProviderRegistry,
     QgsRasterLayer,
+    QgsRenderContext,
     QgsRuleBasedRenderer,
+    QgsSimpleFillSymbolLayer,
     QgsSingleSymbolRenderer,
     QgsVectorFileWriter,
     QgsVectorLayer,
@@ -36,7 +39,8 @@ from qgis.core import (
     QgsVectorLayerSimpleLabeling,
     QgsWkbTypes,
 )
-from qgis.PyQt.QtCore import QBuffer, QIODevice, QSettings, QSize
+from qgis.PyQt.QtCore import QBuffer, QIODevice, QPointF, QSettings, QSize, Qt
+from qgis.PyQt.QtGui import QImage, QPainter, QPolygonF
 
 from geosync_core.models import (
     CloudflareConfig,
@@ -820,12 +824,9 @@ def _qgis_cap_join(props: dict) -> tuple[str, str]:
     return cap, join
 
 
-def _render_symbol_legend_icon(symbol) -> str:
-    """Render QGIS native 36x24 symbol preview image into a compact base64 PNG data URI."""
+def _qimage_to_png_data_uri(img: QImage) -> str:
+    """Encode a non-null QImage as a compact PNG data URI (Qt5/Qt6 enum-safe)."""
     try:
-        if symbol is None or not hasattr(symbol, "asImage"):
-            return ""
-        img = symbol.asImage(QSize(36, 24))
         if img is None or img.isNull():
             return ""
         buf = QBuffer()
@@ -840,8 +841,246 @@ def _render_symbol_legend_icon(symbol) -> str:
             return ""
         return "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
     except Exception as exc:
+        _logger.debug("Unable to encode QImage as PNG data URI: %s", exc)
+        return ""
+
+
+def _render_symbol_legend_icon(symbol) -> str:
+    """Render QGIS native 36x24 symbol preview image into a compact base64 PNG data URI."""
+    try:
+        if symbol is None or not hasattr(symbol, "asImage"):
+            return ""
+        return _qimage_to_png_data_uri(symbol.asImage(QSize(36, 24)))
+    except Exception as exc:
         _logger.debug("Unable to render legend icon for symbol: %s", exc)
         return ""
+
+
+def _qgis_unit_to_mm(val: object, unit: str = "MM") -> float:
+    """Convert a QGIS unit length to millimeters (approximate at 96 DPI for px)."""
+    try:
+        v = float(val or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+    if v <= 0.0:
+        return 0.0
+    u = str(unit or "MM").strip().lower()
+    if u in ("pixel", "px"):
+        return v / 3.779527559
+    if u in ("point", "pt"):
+        return v * (25.4 / 72.0)
+    if u in ("inch", "in"):
+        return v * 25.4
+    return v
+
+
+def _render_fill_pattern_tile(symbol) -> tuple[str, int, int]:
+    """Render a seamless QGIS fill-pattern tile PNG for complex/hatched/dotted polygon fills."""
+    try:
+        if symbol is None or not hasattr(symbol, "clone"):
+            return "", 0, 0
+        fill_sym = symbol.clone()
+        for idx in range(fill_sym.symbolLayerCount() - 1, -1, -1):
+            sl = fill_sym.symbolLayer(idx)
+            if sl is None or (hasattr(sl, "enabled") and not sl.enabled()):
+                fill_sym.deleteSymbolLayer(idx)
+                continue
+            lt = str(sl.layerType() if hasattr(sl, "layerType") else "")
+            if lt in ("SimpleLine", "MarkerLine", "HashedLine"):
+                fill_sym.deleteSymbolLayer(idx)
+                continue
+            if lt == "SimpleFill":
+                props = sl.properties() if hasattr(sl, "properties") else {}
+                brush = str(props.get("style", "solid") or "solid").strip().lower()
+                if brush == "no":
+                    fill_sym.deleteSymbolLayer(idx)
+                    continue
+                props["outline_style"] = "no"
+                props["outline_width"] = "0"
+                fill_sym.changeSymbolLayer(idx, QgsSimpleFillSymbolLayer.create(props))
+
+        cnt = int(fill_sym.symbolLayerCount())
+        if cnt == 0:
+            return "", 0, 0
+        if cnt == 1:
+            sl0 = fill_sym.symbolLayer(0)
+            lt0 = str(sl0.layerType() if hasattr(sl0, "layerType") else "")
+            pr0 = sl0.properties() if hasattr(sl0, "properties") else {}
+            br0 = str(pr0.get("style", "solid") or "solid").strip().lower()
+            if lt0 == "SimpleFill" and br0 == "solid":
+                return "", 0, 0
+
+        px_per_mm = 3.779527559
+        req_px: list[float] = []
+        req_py: list[float] = []
+        for idx in range(cnt):
+            sl = fill_sym.symbolLayer(idx)
+            lt = str(sl.layerType() if hasattr(sl, "layerType") else "")
+            pr = sl.properties() if hasattr(sl, "properties") else {}
+            if lt == "LinePatternFill":
+                d = max(0.4, _qgis_unit_to_mm(pr.get("distance", 2.0), str(pr.get("distance_unit", "MM"))))
+                ang = math.radians(float(pr.get("angle", 45.0) or 45.0))
+                s_val = abs(math.sin(ang))
+                c_val = abs(math.cos(ang))
+                if s_val > 1e-3:
+                    req_px.append(d / s_val)
+                if c_val > 1e-3:
+                    req_py.append(d / c_val)
+            elif lt == "PointPatternFill":
+                dx = max(0.5, _qgis_unit_to_mm(pr.get("distance_x", 4.0), str(pr.get("distance_x_unit", "MM"))))
+                dy = max(0.5, _qgis_unit_to_mm(pr.get("distance_y", 4.0), str(pr.get("distance_y_unit", "MM"))))
+                dispx = abs(_qgis_unit_to_mm(pr.get("displacement_x", 0.0), str(pr.get("displacement_x_unit", "MM"))))
+                dispy = abs(_qgis_unit_to_mm(pr.get("displacement_y", 0.0), str(pr.get("displacement_y_unit", "MM"))))
+                req_px.append(dx * (2.0 if dispy > 1e-3 else 1.0))
+                req_py.append(dy * (2.0 if dispx > 1e-3 else 1.0))
+            elif lt == "SVGFill":
+                w_mm = max(1.0, _qgis_unit_to_mm(pr.get("width", pr.get("patternWidth", 5.0)), str(pr.get("pattern_width_unit", "MM"))))
+                req_px.append(w_mm)
+                req_py.append(w_mm)
+
+        px_mm = max(req_px) if req_px else 0.0
+        py_mm = max(req_py) if req_py else 0.0
+
+        tw, th, eff_scale = 32, 32, px_per_mm
+        if px_mm > 0.0 and py_mm > 0.0:
+            base_px = max(4, int(round(px_mm * px_per_mm)))
+            best_score = 1e9
+            for cand_px in range(max(4, base_px - 1), base_px + 3):
+                cand_scale = (cand_px + 0.01) / px_mm
+                raw_py = py_mm * cand_scale
+                cand_py = max(4, int(round(raw_py)))
+                err = abs(raw_py - cand_py) + 0.15 * abs(cand_px - px_mm * px_per_mm)
+                if err < best_score:
+                    best_score = err
+                    kx = max(2, min(8, int(round(32.0 / cand_px))))
+                    ky = max(2, min(8, int(round(32.0 / cand_py))))
+                    tw = max(16, min(128, kx * cand_px))
+                    th = max(16, min(128, ky * cand_py))
+                    eff_scale = cand_scale
+        elif px_mm > 0.0:
+            cand_px = max(4, int(round(px_mm * px_per_mm)))
+            eff_scale = (cand_px + 0.01) / px_mm
+            kx = max(2, min(8, int(round(32.0 / cand_px))))
+            tw = max(16, min(128, kx * cand_px))
+            th = max(24, min(64, tw))
+        elif py_mm > 0.0:
+            cand_py = max(4, int(round(py_mm * px_per_mm)))
+            eff_scale = (cand_py + 0.01) / py_mm
+            ky = max(2, min(8, int(round(32.0 / cand_py))))
+            th = max(16, min(128, ky * cand_py))
+            tw = max(24, min(64, th))
+
+        fmt_enum = getattr(QImage, "Format", QImage)
+        argb_premult = getattr(fmt_enum, "Format_ARGB32_Premultiplied")
+        color_enum = getattr(Qt, "GlobalColor", Qt)
+        transparent = getattr(color_enum, "transparent")
+        hint_enum = getattr(QPainter, "RenderHint", QPainter)
+        antialias = getattr(hint_enum, "Antialiasing")
+
+        img = QImage(tw, th, argb_premult)
+        img.fill(transparent)
+        painter = QPainter(img)
+        painter.setRenderHint(antialias, True)
+        ctx = QgsRenderContext.fromQPainter(painter)
+        ctx.setScaleFactor(eff_scale)
+        ctx.setPainter(painter)
+        fill_sym.startRender(ctx)
+        ring = QPolygonF([
+            QPointF(-tw, -th),
+            QPointF(2.0 * tw, -th),
+            QPointF(2.0 * tw, 2.0 * th),
+            QPointF(-tw, 2.0 * th),
+            QPointF(-tw, -th),
+        ])
+        fill_sym.renderPolygon(ring, None, None, ctx)
+        fill_sym.stopRender(ctx)
+        painter.end()
+
+        uri = _qimage_to_png_data_uri(img)
+        return (uri, tw, th) if uri else ("", 0, 0)
+    except Exception as exc:
+        _logger.debug("Unable to render native QGIS fill tile: %s", exc)
+        return "", 0, 0
+
+
+def _render_marker_icon(symbol, enabled_layers: list) -> tuple[str, int]:
+    """Render complex/multi-layer/SVG/shaped point marker at 2x HiDPI via QGIS."""
+    try:
+        if symbol is None or not enabled_layers:
+            return "", 1
+        if len(enabled_layers) == 1:
+            sl0 = enabled_layers[0]
+            lt0 = str(sl0.layerType() if hasattr(sl0, "layerType") else "")
+            pr0 = sl0.properties() if hasattr(sl0, "properties") else {}
+            name0 = str(pr0.get("name", "circle") or "circle").strip().lower()
+            ang0 = float(pr0.get("angle", 0.0) or 0.0)
+            off0 = str(pr0.get("offset", "0,0") or "0,0").strip()
+            out_style = str(pr0.get("outline_style", "solid") or "solid").strip().lower()
+            if (
+                lt0 == "SimpleMarker"
+                and name0 == "circle"
+                and abs(ang0) < 1e-3
+                and off0 in ("0,0", "0", "0.0,0.0")
+                and out_style in ("solid", "no")
+            ):
+                return "", 1
+
+        px_scale = 2
+        eff_scale = 3.779527559 * px_scale
+        try:
+            sz_mm = float(symbol.size()) if hasattr(symbol, "size") else 4.0
+        except (TypeError, ValueError):
+            sz_mm = 4.0
+        dim = int(max(48, min(144, math.ceil(sz_mm * eff_scale) + 32)))
+        if dim % 2 != 0:
+            dim += 1
+
+        fmt_enum = getattr(QImage, "Format", QImage)
+        argb_premult = getattr(fmt_enum, "Format_ARGB32_Premultiplied")
+        color_enum = getattr(Qt, "GlobalColor", Qt)
+        transparent = getattr(color_enum, "transparent")
+        hint_enum = getattr(QPainter, "RenderHint", QPainter)
+        antialias = getattr(hint_enum, "Antialiasing")
+
+        img = QImage(dim, dim, argb_premult)
+        img.fill(transparent)
+        painter = QPainter(img)
+        painter.setRenderHint(antialias, True)
+        ctx = QgsRenderContext.fromQPainter(painter)
+        ctx.setScaleFactor(eff_scale)
+        ctx.setPainter(painter)
+        symbol.startRender(ctx)
+        symbol.renderPoint(QPointF(dim / 2.0, dim / 2.0), None, ctx)
+        symbol.stopRender(ctx)
+        painter.end()
+
+        # Symmetric crop around center so icon anchor stays dead-center
+        min_x, min_y, max_x, max_y = dim, dim, -1, -1
+        for y in range(dim):
+            for x in range(dim):
+                if (img.pixel(x, y) >> 24) & 0xFF > 4:
+                    if x < min_x:
+                        min_x = x
+                    if x > max_x:
+                        max_x = x
+                    if y < min_y:
+                        min_y = y
+                    if y > max_y:
+                        max_y = y
+        if max_x >= min_x and max_y >= min_y:
+            half_w = int(max(abs(max_x - dim / 2.0), abs(dim / 2.0 - min_x)) + 4)
+            half_h = int(max(abs(max_y - dim / 2.0), abs(dim / 2.0 - min_y)) + 4)
+            cw = min(dim, max(16, half_w * 2))
+            ch = min(dim, max(16, half_h * 2))
+            cx0 = max(0, (dim - cw) // 2)
+            cy0 = max(0, (dim - ch) // 2)
+            img = img.copy(cx0, cy0, cw, ch)
+
+        uri = _qimage_to_png_data_uri(img)
+        return (uri, px_scale) if uri else ("", 1)
+    except Exception as exc:
+        _logger.debug("Unable to render HiDPI marker icon: %s", exc)
+        return "", 1
 
 
 def _read_symbol_layer_color(sl, prop_keys: tuple[str, ...], fallback_hex: str, accessor: str = "color") -> tuple[str, float]:
@@ -864,6 +1103,24 @@ def _read_symbol_layer_color(sl, prop_keys: tuple[str, ...], fallback_hex: str, 
     return fallback_hex, 1.0
 
 
+def _signed_qgis_offset_px(props: dict) -> float:
+    """Extract signed QGIS line offset in pixels."""
+    try:
+        raw = float(props.get("offset", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+    if abs(raw) < 1e-6:
+        return 0.0
+    u = str(props.get("offset_unit", "MM") or "MM").strip().lower()
+    if u in ("pixel", "px"):
+        return round(raw, 2)
+    if u in ("point", "pt"):
+        return round(raw * 1.333, 2)
+    if u in ("inch", "in"):
+        return round(raw * 96.0, 2)
+    return round(raw * 3.5, 2)
+
+
 def _symbol_to_maplibre_dict(symbol) -> dict:
     """Extract faithful fill/stroke/dash/pattern/marker/legend-icon spec from a QgsSymbol."""
     defaults: dict = {
@@ -874,16 +1131,22 @@ def _symbol_to_maplibre_dict(symbol) -> dict:
         "stroke_width": 1.4,
         "stroke_opacity": 1.0,
         "has_stroke": True,
+        "stroke_layers": [],
         "line_dash": None,
         "line_cap": "round",
         "line_join": "round",
         "fill_pattern": "",
+        "fill_pattern_tile": "",
+        "fill_pattern_tile_w": 0,
+        "fill_pattern_tile_h": 0,
         "pattern_color": "#3B82F6",
         "pattern_opacity": 1.0,
         "pattern_angle": 45.0,
         "pattern_spacing": 8.0,
         "pattern_width": 1.5,
         "marker_shape": "circle",
+        "marker_icon": "",
+        "marker_icon_pixel_ratio": 2,
         "radius": 6.0,
         "legend_icon": "",
     }
@@ -935,6 +1198,7 @@ def _symbol_to_maplibre_dict(symbol) -> dict:
         defaults["fill_color"] = base_hex
         defaults["stroke_opacity"] = round(base_alpha * sym_op, 3)
 
+        stroke_layers: list[dict] = []
         best_stroke = None
         for sl in enabled_layers:
             ltype = str(sl.layerType() if hasattr(sl, "layerType") else "")
@@ -958,8 +1222,22 @@ def _symbol_to_maplibre_dict(symbol) -> dict:
                 )
                 if ltype == "MarkerLine" and dash is None:
                     dash = [1.5, 2.5]
-                best_stroke = (col_hex, col_alpha, w_px, dash, cap, join)
+                eff_op = round(col_alpha * sym_op, 3)
+                if eff_op > 0.0 and w_px > 0.0:
+                    stroke_layers.append(
+                        {
+                            "color": col_hex,
+                            "opacity": eff_op,
+                            "width": w_px,
+                            "dash": dash,
+                            "cap": cap,
+                            "join": join,
+                            "offset": _signed_qgis_offset_px(props),
+                        }
+                    )
+                    best_stroke = (col_hex, col_alpha, w_px, dash, cap, join)
 
+        defaults["stroke_layers"] = stroke_layers
         if best_stroke is not None:
             col_hex, col_alpha, w_px, dash, cap, join = best_stroke
             defaults["stroke_color"] = col_hex
@@ -1042,6 +1320,9 @@ def _symbol_to_maplibre_dict(symbol) -> dict:
                     except Exception as exc:
                         _logger.debug("Unable to read marker layer size: %s", exc)
 
+        m_uri, m_ratio = _render_marker_icon(symbol, enabled_layers)
+        defaults["marker_icon"] = m_uri
+        defaults["marker_icon_pixel_ratio"] = m_ratio
         defaults["legend_icon"] = _render_symbol_legend_icon(symbol)
         return defaults
 
@@ -1055,6 +1336,7 @@ def _symbol_to_maplibre_dict(symbol) -> dict:
     defaults["stroke_width"] = 0.0
     fill_color_explicit = False
     stroke_color_explicit = False
+    poly_stroke_layers: list[dict] = []
 
     if not enabled_layers:
         try:
@@ -1083,7 +1365,6 @@ def _symbol_to_maplibre_dict(symbol) -> dict:
                 if not fill_color_explicit:
                     defaults["fill_color"] = fill_hex
             else:
-                # "solid" or any standard filled brush
                 if fill_alpha > 0.0:
                     defaults["has_fill"] = True
                     defaults["fill_color"] = fill_hex
@@ -1099,18 +1380,31 @@ def _symbol_to_maplibre_dict(symbol) -> dict:
                     sl, ("outline_color",), defaults["stroke_color"], "strokeColor"
                 )
                 if s_alpha > 0.0:
+                    eff_op = round(s_alpha * sym_op, 3)
+                    eff_w = max(0.8, out_w_px)
+                    dash = _qgis_dash_array(out_style, stroke_width_px=eff_w)
+                    cap, join = _qgis_cap_join(props)
+                    poly_stroke_layers.append(
+                        {
+                            "color": s_hex,
+                            "opacity": eff_op,
+                            "width": eff_w,
+                            "dash": dash,
+                            "cap": cap,
+                            "join": join,
+                            "offset": 0.0,
+                        }
+                    )
                     defaults["has_stroke"] = True
                     defaults["stroke_color"] = s_hex
-                    defaults["stroke_opacity"] = round(s_alpha * sym_op, 3)
-                    defaults["stroke_width"] = max(0.8, out_w_px)
-                    defaults["line_dash"] = _qgis_dash_array(out_style, stroke_width_px=defaults["stroke_width"])
-                    cap, join = _qgis_cap_join(props)
+                    defaults["stroke_opacity"] = eff_op
+                    defaults["stroke_width"] = eff_w
+                    defaults["line_dash"] = dash
                     defaults["line_cap"] = cap
                     defaults["line_join"] = join
                     stroke_color_explicit = True
 
         elif ltype == "SimpleLine":
-            # Outline-only polygon symbol layer ("Outline: Simple Line")
             ln_style = str(props.get("line_style", "solid") or "solid").strip().lower()
             raw_w = props.get("line_width")
             if raw_w is None and hasattr(sl, "width"):
@@ -1120,17 +1414,31 @@ def _symbol_to_maplibre_dict(symbol) -> dict:
             if ln_style != "no" and w_px > 0.0:
                 ln_hex, ln_alpha = _read_symbol_layer_color(sl, ("line_color", "color"), defaults["stroke_color"], "color")
                 if ln_alpha > 0.0:
-                    defaults["has_stroke"] = True
-                    defaults["stroke_color"] = ln_hex
-                    defaults["stroke_opacity"] = round(ln_alpha * sym_op, 3)
-                    defaults["stroke_width"] = max(1.0, w_px)
-                    defaults["line_dash"] = _qgis_dash_array(
+                    eff_op = round(ln_alpha * sym_op, 3)
+                    eff_w = max(1.0, w_px)
+                    dash = _qgis_dash_array(
                         ln_style,
                         props.get("use_custom_dash", "0"),
                         props.get("customdash", ""),
-                        stroke_width_px=defaults["stroke_width"],
+                        stroke_width_px=eff_w,
                     )
                     cap, join = _qgis_cap_join(props)
+                    poly_stroke_layers.append(
+                        {
+                            "color": ln_hex,
+                            "opacity": eff_op,
+                            "width": eff_w,
+                            "dash": dash,
+                            "cap": cap,
+                            "join": join,
+                            "offset": _signed_qgis_offset_px(props),
+                        }
+                    )
+                    defaults["has_stroke"] = True
+                    defaults["stroke_color"] = ln_hex
+                    defaults["stroke_opacity"] = eff_op
+                    defaults["stroke_width"] = eff_w
+                    defaults["line_dash"] = dash
                     defaults["line_cap"] = cap
                     defaults["line_join"] = join
                     stroke_color_explicit = True
@@ -1189,12 +1497,26 @@ def _symbol_to_maplibre_dict(symbol) -> dict:
             except Exception as exc:
                 _logger.debug("Unable to read %s subSymbol: %s", ltype, exc)
             if ln_alpha > 0.0:
+                eff_op = round(ln_alpha * sym_op, 3)
+                eff_w = max(1.5, defaults["stroke_width"])
+                dash = [1.5, 2.5] if ltype == "MarkerLine" else defaults["line_dash"]
+                poly_stroke_layers.append(
+                    {
+                        "color": ln_hex,
+                        "opacity": eff_op,
+                        "width": eff_w,
+                        "dash": dash,
+                        "cap": defaults["line_cap"],
+                        "join": defaults["line_join"],
+                        "offset": 0.0,
+                    }
+                )
                 defaults["has_stroke"] = True
                 defaults["stroke_color"] = ln_hex
-                defaults["stroke_opacity"] = round(ln_alpha * sym_op, 3)
-                defaults["stroke_width"] = max(1.5, defaults["stroke_width"])
-                if ltype == "MarkerLine" and defaults["line_dash"] is None:
-                    defaults["line_dash"] = [1.5, 2.5]
+                defaults["stroke_opacity"] = eff_op
+                defaults["stroke_width"] = eff_w
+                if dash is not None:
+                    defaults["line_dash"] = dash
                 stroke_color_explicit = True
 
         else:
@@ -1205,7 +1527,19 @@ def _symbol_to_maplibre_dict(symbol) -> dict:
                 defaults["fill_opacity"] = round(fill_alpha * sym_op, 3)
                 fill_color_explicit = True
 
-    if not fill_color_explicit and stroke_color_explicit and not defaults["fill_pattern"]:
+    defaults["stroke_layers"] = poly_stroke_layers
+
+    # Render exact seamless QGIS fill pattern tile whenever non-trivial fills exist
+    tile_uri, tw, th = _render_fill_pattern_tile(symbol)
+    if tile_uri:
+        defaults["fill_pattern_tile"] = tile_uri
+        defaults["fill_pattern_tile_w"] = tw
+        defaults["fill_pattern_tile_h"] = th
+        defaults["pattern_opacity"] = round(sym_op, 3)
+        defaults["has_fill"] = False
+        defaults["fill_opacity"] = 0.0
+
+    if not fill_color_explicit and stroke_color_explicit and not defaults["fill_pattern"] and not tile_uri:
         defaults["fill_color"] = defaults["stroke_color"]
 
     defaults["legend_icon"] = _render_symbol_legend_icon(symbol)

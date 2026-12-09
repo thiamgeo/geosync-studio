@@ -1663,6 +1663,90 @@ body {
     return hexCol || "#3B82F6";
   }
 
+  const strokeLayerBaseOp = new Map();
+
+  function hashStringKey(str) {
+    let h = 2166136261;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(16);
+  }
+
+  function decodeDataUriToRgba(dataUri) {
+    return new Promise((resolve) => {
+      try {
+        const img = new Image();
+        img.onload = () => {
+          try {
+            const w = img.naturalWidth || img.width;
+            const h = img.naturalHeight || img.height;
+            if (!w || !h) {
+              resolve(null);
+              return;
+            }
+            const cv = document.createElement("canvas");
+            cv.width = w;
+            cv.height = h;
+            const ctx = cv.getContext("2d");
+            ctx.drawImage(img, 0, 0);
+            const idata = ctx.getImageData(0, 0, w, h);
+            resolve({ width: w, height: h, data: new Uint8Array(idata.data.buffer) });
+          } catch (_err) {
+            resolve(null);
+          }
+        };
+        img.onerror = () => resolve(null);
+        img.src = dataUri;
+      } catch (_err) {
+        resolve(null);
+      }
+    });
+  }
+
+  async function preloadStyleImages() {
+    const tasks = [];
+    const queued = new Set();
+    for (const layer of config.layers || []) {
+      for (const s of collectLayerSymbols(layer)) {
+        if (!s) continue;
+        if (typeof s.fill_pattern_tile === "string" && s.fill_pattern_tile.startsWith("data:image/png;base64,")) {
+          const id = "qpat_" + hashStringKey(s.fill_pattern_tile);
+          if (!queued.has(id) && !map.hasImage(id)) {
+            queued.add(id);
+            const uri = s.fill_pattern_tile;
+            tasks.push(
+              decodeDataUriToRgba(uri).then((rgba) => {
+                if (rgba && !map.hasImage(id)) {
+                  map.addImage(id, rgba, { pixelRatio: 1 });
+                }
+              })
+            );
+          }
+        }
+        if (typeof s.marker_icon === "string" && s.marker_icon.startsWith("data:image/png;base64,")) {
+          const id = "qmkr_" + hashStringKey(s.marker_icon);
+          if (!queued.has(id) && !map.hasImage(id)) {
+            queued.add(id);
+            const uri = s.marker_icon;
+            const pr = Math.max(1, Number(s.marker_icon_pixel_ratio || 2));
+            tasks.push(
+              decodeDataUriToRgba(uri).then((rgba) => {
+                if (rgba && !map.hasImage(id)) {
+                  map.addImage(id, rgba, { pixelRatio: pr });
+                }
+              })
+            );
+          }
+        }
+      }
+    }
+    if (tasks.length > 0) {
+      await Promise.all(tasks);
+    }
+  }
+
   function ensureEmptyPatternImage() {
     const emptyId = "__pat_none__";
     if (!map.hasImage(emptyId)) {
@@ -1673,6 +1757,10 @@ body {
 
   function ensureFillPatternImage(sym) {
     const s = sym || {};
+    if (typeof s.fill_pattern_tile === "string" && s.fill_pattern_tile.startsWith("data:image/png;base64,")) {
+      const tileId = "qpat_" + hashStringKey(s.fill_pattern_tile);
+      if (map.hasImage(tileId)) return tileId;
+    }
     const pat = String(s.fill_pattern || "").trim().toLowerCase();
     if (!pat) return ensureEmptyPatternImage();
     const col = String(s.pattern_color || s.fill_color || "#3B82F6");
@@ -1776,6 +1864,10 @@ body {
 
   function ensureMarkerIconImage(sym) {
     const s = sym || {};
+    if (typeof s.marker_icon === "string" && s.marker_icon.startsWith("data:image/png;base64,")) {
+      const nativeId = "qmkr_" + hashStringKey(s.marker_icon);
+      if (map.hasImage(nativeId)) return nativeId;
+    }
     const shape = String(s.marker_shape || "circle").toLowerCase();
     const radius = Math.max(3, Math.min(20, Number(s.radius || 6)));
     const sw = s.has_stroke === false ? 0 : Math.max(0, Number(s.stroke_width || 1.2));
@@ -1916,6 +2008,56 @@ body {
     return [];
   }
 
+  function addStrokeLayers(baseId, srcId, filterExpr, vis, opacity, layer, strokeCol, strokeWidthExpr, strokeOpExpr, dashArr, lineCap, lineJoin, createdIds) {
+    const st = layer.style || {};
+    const sym = st.symbol || {};
+    if (st.renderer === "single" && Array.isArray(sym.stroke_layers) && sym.stroke_layers.length > 1) {
+      sym.stroke_layers.forEach((sl, sIdx) => {
+        const sId = sym.stroke_layers.length > 1 ? (baseId + "_s" + sIdx) : baseId;
+        const baseOp = typeof sl.opacity === "number" ? sl.opacity : 1.0;
+        const paint = {
+          "line-color": sl.color || "#0F172A",
+          "line-width": typeof sl.width === "number" ? sl.width : 1.5,
+          "line-opacity": Math.max(0, Math.round(baseOp * opacity * 1000) / 1000)
+        };
+        if (Array.isArray(sl.dash) && sl.dash.length >= 2 && sl.dash.some((v) => v > 0)) {
+          paint["line-dasharray"] = sl.dash;
+        }
+        if (typeof sl.offset === "number" && Math.abs(sl.offset) > 0.01) {
+          paint["line-offset"] = sl.offset;
+        }
+        const cfg = {
+          id: sId,
+          type: "line",
+          source: srcId,
+          layout: { visibility: vis, "line-join": sl.join || "round", "line-cap": sl.cap || "round" },
+          paint: paint
+        };
+        if (filterExpr) cfg.filter = filterExpr;
+        map.addLayer(cfg);
+        strokeLayerBaseOp.set(sId, baseOp);
+        createdIds.push(sId);
+      });
+      return;
+    }
+    const paint = {
+      "line-color": strokeCol,
+      "line-width": strokeWidthExpr,
+      "line-opacity": strokeOpExpr
+    };
+    if (dashArr) paint["line-dasharray"] = dashArr;
+    const cfg = {
+      id: baseId,
+      type: "line",
+      source: srcId,
+      layout: { visibility: vis, "line-join": lineJoin, "line-cap": lineCap },
+      paint: paint
+    };
+    if (filterExpr) cfg.filter = filterExpr;
+    map.addLayer(cfg);
+    createdIds.push(baseId);
+  }
+
   function addGeoJsonPartToMap(layer, srcId, idSuffix, vis, opacity, createdIds) {
     const emptyFc = { type: "FeatureCollection", features: [] };
     map.addSource(srcId, { type: "geojson", data: emptyFc });
@@ -1937,7 +2079,7 @@ body {
     if (gType.includes("point")) {
       const pId = "lyr_" + layer.published_name + idSuffix + "_pts";
       const allSyms = collectLayerSymbols(layer);
-      const hasCustomMarker = allSyms.some((s) => s && s.marker_shape && s.marker_shape !== "circle");
+      const hasCustomMarker = allSyms.some((s) => s && ((typeof s.marker_icon === "string" && s.marker_icon.startsWith("data:image/png;base64,")) || (s.marker_shape && s.marker_shape !== "circle")));
       if (hasCustomMarker) {
         const iconExpr = symExprForLayer(layer, (s) => ensureMarkerIconImage(s), ensureMarkerIconImage(sym));
         map.addLayer({
@@ -1974,28 +2116,16 @@ body {
       createdIds.push(pId);
     } else if (gType.includes("line")) {
       const lId = "lyr_" + layer.published_name + idSuffix + "_line";
-      const linePaint = {
-        "line-color": strokeCol,
-        "line-width": strokeWidthExpr,
-        "line-opacity": strokeOpExpr
-      };
-      if (dashArr) linePaint["line-dasharray"] = dashArr;
-      map.addLayer({
-        id: lId,
-        type: "line",
-        source: srcId,
-        layout: { visibility: vis, "line-join": lineJoin, "line-cap": lineCap },
-        paint: linePaint
-      });
-      createdIds.push(lId);
+      addStrokeLayers(lId, srcId, null, vis, opacity, layer, strokeCol, strokeWidthExpr, strokeOpExpr, dashArr, lineCap, lineJoin, createdIds);
     } else {
       const fId = "lyr_" + layer.published_name + idSuffix + "_fill";
       const oId = "lyr_" + layer.published_name + idSuffix + "_outline";
+      const polyFilter = ["==", ["geometry-type"], "Polygon"];
       map.addLayer({
         id: fId,
         type: "fill",
         source: srcId,
-        filter: ["==", ["geometry-type"], "Polygon"],
+        filter: polyFilter,
         layout: { visibility: vis },
         paint: {
           "fill-color": fillCol,
@@ -2005,7 +2135,7 @@ body {
       createdIds.push(fId);
 
       const allSyms = collectLayerSymbols(layer);
-      const hasPattern = allSyms.some((s) => s && s.fill_pattern);
+      const hasPattern = allSyms.some((s) => s && (s.fill_pattern || (typeof s.fill_pattern_tile === "string" && s.fill_pattern_tile.startsWith("data:image/png;base64,"))));
       if (hasPattern) {
         const patLyrId = "lyr_" + layer.published_name + idSuffix + "_pattern";
         const patExpr = symExprForLayer(layer, (s) => ensureFillPatternImage(s), ensureEmptyPatternImage());
@@ -2014,7 +2144,7 @@ body {
           id: patLyrId,
           type: "fill",
           source: srcId,
-          filter: ["==", ["geometry-type"], "Polygon"],
+          filter: polyFilter,
           layout: { visibility: vis },
           paint: {
             "fill-pattern": patExpr,
@@ -2024,21 +2154,7 @@ body {
         createdIds.push(patLyrId);
       }
 
-      const outlinePaint = {
-        "line-color": strokeCol,
-        "line-width": strokeWidthExpr,
-        "line-opacity": strokeOpExpr
-      };
-      if (dashArr) outlinePaint["line-dasharray"] = dashArr;
-      map.addLayer({
-        id: oId,
-        type: "line",
-        source: srcId,
-        filter: ["==", ["geometry-type"], "Polygon"],
-        layout: { visibility: vis, "line-join": lineJoin, "line-cap": lineCap },
-        paint: outlinePaint
-      });
-      createdIds.push(oId);
+      addStrokeLayers(oId, srcId, polyFilter, vis, opacity, layer, strokeCol, strokeWidthExpr, strokeOpExpr, dashArr, lineCap, lineJoin, createdIds);
     }
 
     if (st.labels && st.labels.enabled && st.labels.field) {
@@ -2163,7 +2279,11 @@ body {
           map.setPaintProperty(id, "fill-opacity", numExprForLayer(layer, "fill_opacity", 0.78, opacity));
         }
       } else if (mLyr.type === "line") {
-        map.setPaintProperty(id, "line-opacity", numExprForLayer(layer, "stroke_opacity", 1.0, opacity));
+        if (strokeLayerBaseOp.has(id)) {
+          map.setPaintProperty(id, "line-opacity", Math.max(0, Math.round(strokeLayerBaseOp.get(id) * opacity * 1000) / 1000));
+        } else {
+          map.setPaintProperty(id, "line-opacity", numExprForLayer(layer, "stroke_opacity", 1.0, opacity));
+        }
       } else if (mLyr.type === "circle") {
         map.setPaintProperty(id, "circle-opacity", numExprForLayer(layer, "fill_opacity", 1.0, opacity));
         map.setPaintProperty(id, "circle-stroke-opacity", numExprForLayer(layer, "stroke_opacity", 1.0, opacity));
@@ -2611,8 +2731,9 @@ body {
     wmsRefreshTimer = setTimeout(refreshAllWmsLayers, 120);
   }
 
-  function startWhenMapReady() {
+  async function startWhenMapReady() {
     zoomToAll(true);
+    await preloadStyleImages();
     addDataLayersToMap();
     loadGeoJsonLayersProgressively();
     map.on("moveend", scheduleWmsViewportRefresh);

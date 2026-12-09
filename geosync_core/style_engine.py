@@ -204,6 +204,283 @@ class StyleEngine:
                     el = ET.SubElement(ts, vo_tag, {"name": opt_name})
                     el.text = opt_val
 
+    @staticmethod
+    def _build_dense_brush_svg(level: int, fill_hex: str, fill_opacity: float) -> str:
+        """Build a 12x12 tileable SVG stipple pattern matching Qt Dense1..Dense7."""
+        lvl = max(1, min(7, int(level)))
+        step = max(2, 9 - lvl)
+        op_attr = f' fill-opacity="{round(max(0.0, min(1.0, fill_opacity)), 3):g}"' if fill_opacity < 0.999 else ""
+        rects: list[str] = []
+        for y in range(0, 12, step):
+            x_start = 0 if (y // step) % 2 == 0 else max(1, step // 2)
+            for x in range(x_start, 12, step):
+                rects.append(f'<rect x="{x}" y="{y}" width="1.5" height="1.5" fill="{fill_hex}"{op_attr}/>')
+        return (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12">'
+            + "".join(rects)
+            + "</svg>"
+        )
+
+    @staticmethod
+    def _build_shape_marker_svg(
+        shape_name: str,
+        fill_hex: str,
+        fill_opacity: float,
+        stroke_hex: str,
+        stroke_width: float,
+        stroke_opacity: float,
+    ) -> str:
+        """Build a 24x24 vector SVG for QGIS markers missing from GeoServer SLD."""
+        shapes = {
+            "diamond": '<polygon points="12,2 22,12 12,22 2,12"',
+            "pentagon": '<polygon points="12,2 21.5,9 17.9,20.5 6.1,20.5 2.5,9"',
+            "hexagon": '<polygon points="12,2 20.7,7 20.7,17 12,22 3.3,17 3.3,7"',
+            "half_square": '<rect x="2" y="2" width="10" height="20"',
+            "quarter_circle": '<path d="M12,12 L12,2 A10,10 0 0,1 22,12 Z"',
+            "cross_fill": '<polygon points="9,2 15,2 15,9 22,9 22,15 15,15 15,22 9,22 9,15 2,15 2,9 9,9"',
+        }
+        geom_tag = shapes.get(shape_name, shapes["diamond"])
+        f_op = round(max(0.0, min(1.0, fill_opacity)), 3)
+        s_op = round(max(0.0, min(1.0, stroke_opacity)), 3)
+        sw = max(0.0, float(stroke_width))
+        paint = (
+            f' fill="{fill_hex}" fill-opacity="{f_op:g}"'
+            f' stroke="{stroke_hex}" stroke-width="{sw:g}" stroke-opacity="{s_op:g}"'
+            ' stroke-linejoin="round"/>'
+        )
+        return (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">'
+            + geom_tag
+            + paint
+            + "</svg>"
+        )
+
+    def _extract_mark_paint(self, mark_elem: ET.Element) -> tuple[str, float, str, float, float]:
+        """Extract (fill_hex, fill_opacity, stroke_hex, stroke_width, stroke_opacity) from a Mark."""
+        fill_hex, fill_op = "#000000", 1.0
+        stroke_hex, stroke_w, stroke_op = "#000000", 1.0, 1.0
+        has_fill = False
+        has_stroke = False
+        for ch in list(mark_elem):
+            tag = self._local_tag(ch.tag)
+            if tag == "Fill":
+                has_fill = True
+                for p in list(ch):
+                    if self._local_tag(p.tag) in ("SvgParameter", "CssParameter"):
+                        pname = p.attrib.get("name", "")
+                        if pname == "fill" and p.text:
+                            fill_hex = p.text.strip()
+                        elif pname == "fill-opacity" and p.text:
+                            try:
+                                fill_op = float(p.text.strip())
+                            except ValueError as exc:
+                                _logger.debug("Invalid fill-opacity in Mark: %s", exc)
+            elif tag == "Stroke":
+                has_stroke = True
+                for p in list(ch):
+                    if self._local_tag(p.tag) in ("SvgParameter", "CssParameter"):
+                        pname = p.attrib.get("name", "")
+                        if pname == "stroke" and p.text:
+                            stroke_hex = p.text.strip()
+                        elif pname == "stroke-width" and p.text:
+                            try:
+                                stroke_w = float(p.text.strip())
+                            except ValueError as exc:
+                                _logger.debug("Invalid stroke-width in Mark: %s", exc)
+                        elif pname == "stroke-opacity" and p.text:
+                            try:
+                                stroke_op = float(p.text.strip())
+                            except ValueError as exc:
+                                _logger.debug("Invalid stroke-opacity in Mark: %s", exc)
+        if not has_fill and has_stroke:
+            fill_op = 0.0
+        if not has_stroke:
+            stroke_w = 0.0
+            stroke_op = 0.0
+        return fill_hex, fill_op, stroke_hex, stroke_w, stroke_op
+
+    def _extract_rotation_deg(self, graphic_elem: ET.Element) -> tuple[ET.Element | None, float | None]:
+        """Return (Rotation element, parsed angle in degrees) inside a Graphic element."""
+        for ch in list(graphic_elem):
+            if self._local_tag(ch.tag) != "Rotation":
+                continue
+            raw_txt = (ch.text or "").strip()
+            if not raw_txt:
+                for sub in list(ch):
+                    if sub.text and sub.text.strip():
+                        raw_txt = sub.text.strip()
+                        break
+            try:
+                return ch, float(raw_txt)
+            except (TypeError, ValueError):
+                return ch, None
+        return None, None
+
+    def _scale_graphic_size(
+        self,
+        graphic_elem: ET.Element,
+        factor: float,
+        default_size: float | None = None,
+    ) -> None:
+        """Scale an existing Graphic/Size by factor or insert a default Size if missing."""
+        ns = graphic_elem.tag.split("}", 1)[0][1:] if "}" in graphic_elem.tag else _NS_SE
+        size_elem = next(
+            (ch for ch in list(graphic_elem) if self._local_tag(ch.tag) == "Size"),
+            None,
+        )
+        if size_elem is not None:
+            raw_txt = (size_elem.text or "").strip()
+            if raw_txt:
+                try:
+                    val = float(raw_txt) * float(factor)
+                    size_elem.text = f"{round(val, 2):g}"
+                    return
+                except ValueError as exc:
+                    _logger.debug("Unable to scale non-numeric Graphic/Size '%s': %s", raw_txt, exc)
+                    return
+        elif default_size is not None:
+            size_elem = ET.SubElement(graphic_elem, f"{{{ns}}}Size" if ns else "Size")
+            size_elem.text = f"{round(float(default_size), 2):g}"
+
+    def _replace_mark_with_svg(
+        self,
+        graphic_elem: ET.Element,
+        mark_elem: ET.Element,
+        svg_prefix: str,
+        svg_text: str,
+        svg_assets: dict[str, bytes],
+        used_names: set[str],
+        default_size: float = 14.0,
+    ) -> None:
+        """Embed a synthesized SVG into svg_assets and replace <Mark> with <ExternalGraphic>."""
+        ns = graphic_elem.tag.split("}", 1)[0][1:] if "}" in graphic_elem.tag else _NS_SE
+        sig = hashlib.sha256(svg_text.encode("utf-8")).hexdigest()[:6]
+        fname = f"{sanitize_identifier(svg_prefix)}_{sig}.svg"
+        idx = 2
+        while fname in used_names and svg_assets.get(fname) != svg_text.encode("utf-8"):
+            fname = f"{sanitize_identifier(svg_prefix)}_{sig}_{idx}.svg"
+            idx += 1
+        used_names.add(fname)
+        svg_assets[fname] = svg_text.encode("utf-8")
+
+        children = list(graphic_elem)
+        insert_pos = children.index(mark_elem) if mark_elem in children else len(children)
+        graphic_elem.remove(mark_elem)
+
+        eg_tag = f"{{{ns}}}ExternalGraphic" if ns else "ExternalGraphic"
+        or_tag = f"{{{ns}}}OnlineResource" if ns else "OnlineResource"
+        fmt_tag = f"{{{ns}}}Format" if ns else "Format"
+        eg = ET.Element(eg_tag)
+        ET.SubElement(
+            eg,
+            or_tag,
+            {f"{{{_NS_XLINK}}}type": "simple", f"{{{_NS_XLINK}}}href": fname},
+        )
+        fmt_el = ET.SubElement(eg, fmt_tag)
+        fmt_el.text = "image/svg+xml"
+        graphic_elem.insert(insert_pos, eg)
+        self._scale_graphic_size(graphic_elem, 1.0, default_size=default_size)
+
+    def _normalize_geoserver_marks(
+        self,
+        root: ET.Element,
+        svg_assets: dict[str, bytes],
+        used_names: set[str],
+    ) -> None:
+        """Normalize QGIS WellKnownName hatches, brushes, and shapes for GeoServer SLD."""
+        parent_map = {child: parent for parent in root.iter() for child in parent}
+        direct_aliases = {
+            "slash": "shape://slash",
+            "backslash": "shape://backslash",
+            "plus": "shape://plus",
+            "times": "shape://times",
+            "line": "shape://vertline",
+            "dot": "shape://dot",
+            "arrowhead": "shape://oarrow",
+            "filled_arrowhead": "shape://carrow",
+            "cross2": "x",
+            "equilateral_triangle": "triangle",
+            "regular_star": "star",
+        }
+        custom_shapes = {"diamond", "pentagon", "hexagon", "half_square", "quarter_circle", "cross_fill"}
+
+        for graphic in list(root.iter()):
+            if self._local_tag(graphic.tag) != "Graphic":
+                continue
+            parent_el = parent_map.get(graphic)
+            in_graphic_fill = parent_el is not None and self._local_tag(parent_el.tag) == "GraphicFill"
+            mark_elem = next((ch for ch in list(graphic) if self._local_tag(ch.tag) == "Mark"), None)
+            if mark_elem is None:
+                continue
+            wkn_elem = next((ch for ch in list(mark_elem) if self._local_tag(ch.tag) == "WellKnownName"), None)
+            if wkn_elem is None or not wkn_elem.text:
+                continue
+            wkn = wkn_elem.text.strip().lower()
+
+            if wkn in ("horline", "shape://horline", "vertline", "shape://vertline"):
+                is_horiz = "horline" in wkn
+                rot_elem, angle = self._extract_rotation_deg(graphic)
+                if angle is not None:
+                    ang_mod = angle % 180.0
+                    if abs(ang_mod - 45.0) <= 3.0:
+                        wkn_elem.text = "shape://slash" if is_horiz else "shape://backslash"
+                        if rot_elem is not None:
+                            graphic.remove(rot_elem)
+                        self._scale_graphic_size(graphic, 1.4142, default_size=10.0)
+                    elif abs(ang_mod - 135.0) <= 3.0:
+                        wkn_elem.text = "shape://backslash" if is_horiz else "shape://slash"
+                        if rot_elem is not None:
+                            graphic.remove(rot_elem)
+                        self._scale_graphic_size(graphic, 1.4142, default_size=10.0)
+                    elif abs(ang_mod - 90.0) <= 3.0:
+                        wkn_elem.text = "shape://vertline" if is_horiz else "shape://horline"
+                        if rot_elem is not None:
+                            graphic.remove(rot_elem)
+                    elif ang_mod <= 3.0 or abs(ang_mod - 180.0) <= 3.0:
+                        wkn_elem.text = "shape://horline" if is_horiz else "shape://vertline"
+                        if rot_elem is not None:
+                            graphic.remove(rot_elem)
+                    else:
+                        wkn_elem.text = "shape://horline" if is_horiz else "shape://vertline"
+                else:
+                    wkn_elem.text = "shape://horline" if is_horiz else "shape://vertline"
+                continue
+
+            if wkn in direct_aliases:
+                wkn_elem.text = direct_aliases[wkn]
+                continue
+
+            if in_graphic_fill and wkn == "x":
+                wkn_elem.text = "shape://times"
+                self._scale_graphic_size(graphic, 1.0, default_size=10.0)
+                continue
+
+            if in_graphic_fill and wkn == "cross":
+                wkn_elem.text = "shape://plus"
+                self._scale_graphic_size(graphic, 1.0, default_size=10.0)
+                continue
+
+            if wkn.startswith("brush://dense"):
+                try:
+                    lvl = int(wkn.replace("brush://dense", ""))
+                except ValueError:
+                    lvl = 4
+                fill_hex, fill_op, _, _, _ = self._extract_mark_paint(mark_elem)
+                svg_txt = self._build_dense_brush_svg(lvl, fill_hex, fill_op)
+                self._replace_mark_with_svg(
+                    graphic, mark_elem, f"dense{lvl}", svg_txt, svg_assets, used_names, default_size=12.0
+                )
+                continue
+
+            if wkn in custom_shapes:
+                fill_hex, fill_op, stroke_hex, stroke_w, stroke_op = self._extract_mark_paint(mark_elem)
+                svg_txt = self._build_shape_marker_svg(
+                    wkn, fill_hex, fill_op, stroke_hex, stroke_w, stroke_op
+                )
+                self._replace_mark_with_svg(
+                    graphic, mark_elem, wkn, svg_txt, svg_assets, used_names, default_size=12.0
+                )
+
     def prepare_sld(
         self,
         raw_sld_xml: str,
@@ -301,6 +578,9 @@ class StyleEngine:
                     embedded_one = True
                 except OSError as exc:
                     warnings.append(f"Lecture SVG impossible ({svg_file}) : {exc}")
+
+        # Normalize QGIS WellKnownName hatches, brushes & custom shapes for GeoServer SLD
+        self._normalize_geoserver_marks(root, svg_assets, used_names)
 
         # Apply global layer opacity if < 1.0 and clean GeoServer label deduplication options
         self._apply_layer_opacity(root, layer_opacity)

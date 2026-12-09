@@ -463,12 +463,66 @@ class TestWebGISBuilder(unittest.TestCase):
                 "numExprForLayer",
                 "ensureFillPatternImage",
                 "ensureMarkerIconImage",
+                "preloadStyleImages",
+                "decodeDataUriToRgba",
+                "qpat_",
+                "qmkr_",
+                "strokeLayerBaseOp",
+                "addStrokeLayers",
                 "line-dasharray",
                 "circle-stroke-opacity",
                 "legend-symbol-img",
                 "renderSwatchHtml",
             ):
                 self.assertIn(token, app_js)
+
+    def test_native_pattern_tile_marker_icon_and_stroke_layers_preserved(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            gj = tmp / "multi.geojson"
+            gj.write_text('{"type":"FeatureCollection","features":[]}', encoding="utf-8")
+            cfg = WebGISProjectConfig(
+                title="Native Tiles",
+                mode="standalone",
+                layers=[
+                    WebGISLayerConfig(
+                        id="m1",
+                        name="CrossHatch",
+                        published_name="crosshatch",
+                        mode="geojson",
+                        geometry_type="polygon",
+                        style={
+                            "renderer": "single",
+                            "opacity": 1.0,
+                            "symbol": {
+                                "fill_color": "#000000",
+                                "fill_opacity": 0.0,
+                                "has_fill": False,
+                                "stroke_color": "#000000",
+                                "stroke_width": 1.61,
+                                "stroke_opacity": 1.0,
+                                "has_stroke": True,
+                                "fill_pattern_tile": "data:image/png;base64,iVBORw0KGgo=",
+                                "fill_pattern_tile_w": 32,
+                                "fill_pattern_tile_h": 32,
+                                "marker_icon": "data:image/png;base64,iVBORw0KGgo=",
+                                "marker_icon_pixel_ratio": 2,
+                                "stroke_layers": [
+                                    {"color": "#000000", "opacity": 1.0, "width": 3.0, "dash": None, "cap": "round", "join": "round", "offset": 0.0},
+                                    {"color": "#ffffff", "opacity": 1.0, "width": 1.2, "dash": [4.0, 2.0], "cap": "round", "join": "round", "offset": 0.0},
+                                ],
+                            },
+                        },
+                    )
+                ],
+            )
+            out_dir = WebGISBuilder().build(cfg, tmp / "dist", geojson_sources={"crosshatch": gj})
+            parsed = json.loads((out_dir / "config.json").read_text(encoding="utf-8"))
+            sym = parsed["layers"][0]["style"]["symbol"]
+            self.assertEqual(sym["fill_pattern_tile"], "data:image/png;base64,iVBORw0KGgo=")
+            self.assertEqual(sym["marker_icon"], "data:image/png;base64,iVBORw0KGgo=")
+            self.assertEqual(sym["marker_icon_pixel_ratio"], 2)
+            self.assertEqual(len(sym["stroke_layers"]), 2)
 
 
 if __name__ == "__main__":

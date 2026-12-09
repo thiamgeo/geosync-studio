@@ -596,6 +596,67 @@ class TestPluginIntegration(unittest.TestCase):
             self.assertFalse(st_pt["has_fill"])
             self.assertEqual(st_pt["fill_opacity"], 0.0)
             self.assertTrue(st_pt["has_stroke"])
+            self.assertTrue(st_pt["marker_icon"].startswith("data:image/png;base64,"))
+            self.assertEqual(st_pt["marker_icon_pixel_ratio"], 2)
+
+            # 6. Double Cross-Hatch (45 deg + 135 deg LinePatternFill + SimpleLine) renders seamless tile
+            from qgis.core import QgsLinePatternFillSymbolLayer, QgsLineSymbol, QgsStyle
+
+            vl_cross = QgsVectorLayer("Polygon?crs=EPSG:4326&field=id:integer", "cross_hatch", "memory")
+            lp1 = QgsLinePatternFillSymbolLayer.create({"angle": "45", "distance": "2", "line_width": "0.3"})
+            lp2 = QgsLinePatternFillSymbolLayer.create({"angle": "135", "distance": "2", "line_width": "0.3"})
+            outline_sl = QgsSimpleLineSymbolLayer.create({"line_color": "0,0,0,255", "line_width": "0.46"})
+            sym_cross = QgsFillSymbol()
+            sym_cross.changeSymbolLayer(0, lp1)
+            sym_cross.appendSymbolLayer(lp2)
+            sym_cross.appendSymbolLayer(outline_sl)
+            vl_cross.setRenderer(QgsSingleSymbolRenderer(sym_cross))
+            QgsProject.instance().addMapLayer(vl_cross)
+            created_ids.append(vl_cross.id())
+
+            st_cross = extract_layer_maplibre_style(vl_cross.id())["symbol"]
+            self.assertTrue(st_cross["fill_pattern_tile"].startswith("data:image/png;base64,"))
+            self.assertGreaterEqual(st_cross["fill_pattern_tile_w"], 16)
+            self.assertFalse(st_cross["has_fill"])
+            self.assertEqual(st_cross["fill_opacity"], 0.0)
+            self.assertTrue(st_cross["has_stroke"])
+
+            # 7. QGIS built-in presets ('pattern dot  green', 'topo swamp', 'topo hospital')
+            q_style = QgsStyle.defaultStyle()
+            for pname in ("pattern dot  green", "topo swamp"):
+                psym = q_style.symbol(pname)
+                if psym is not None:
+                    vl_pre = QgsVectorLayer("Polygon?crs=EPSG:4326&field=id:integer", pname, "memory")
+                    vl_pre.setRenderer(QgsSingleSymbolRenderer(psym))
+                    QgsProject.instance().addMapLayer(vl_pre)
+                    created_ids.append(vl_pre.id())
+                    st_pre = extract_layer_maplibre_style(vl_pre.id())["symbol"]
+                    self.assertTrue(st_pre["fill_pattern_tile"].startswith("data:image/png;base64,"), msg=pname)
+                    self.assertFalse(st_pre["has_fill"], msg=pname)
+
+            hosp_sym = q_style.symbol("topo hospital")
+            if hosp_sym is not None:
+                vl_h = QgsVectorLayer("Point?crs=EPSG:4326&field=id:integer", "topo_hosp", "memory")
+                vl_h.setRenderer(QgsSingleSymbolRenderer(hosp_sym))
+                QgsProject.instance().addMapLayer(vl_h)
+                created_ids.append(vl_h.id())
+                st_h = extract_layer_maplibre_style(vl_h.id())["symbol"]
+                self.assertTrue(st_h["marker_icon"].startswith("data:image/png;base64,"))
+                self.assertEqual(st_h["marker_icon_pixel_ratio"], 2)
+
+            # 8. Multi-layer line symbol preserves both stacked stroke layers
+            vl_casing = QgsVectorLayer("LineString?crs=EPSG:4326&field=id:integer", "road_casing", "memory")
+            sym_road = QgsLineSymbol()
+            sym_road.changeSymbolLayer(0, QgsSimpleLineSymbolLayer.create({"line_color": "0,0,0,255", "line_width": "1.6"}))
+            sym_road.appendSymbolLayer(QgsSimpleLineSymbolLayer.create({"line_color": "250,204,21,255", "line_width": "0.8"}))
+            vl_casing.setRenderer(QgsSingleSymbolRenderer(sym_road))
+            QgsProject.instance().addMapLayer(vl_casing)
+            created_ids.append(vl_casing.id())
+
+            st_road = extract_layer_maplibre_style(vl_casing.id())["symbol"]
+            self.assertEqual(len(st_road["stroke_layers"]), 2)
+            self.assertEqual(st_road["stroke_layers"][0]["color"].lower(), "#000000")
+            self.assertEqual(st_road["stroke_layers"][1]["color"].lower(), "#facc15")
         finally:
             for lid in created_ids:
                 QgsProject.instance().removeMapLayer(lid)

@@ -127,6 +127,110 @@ class TestStyleEngine(unittest.TestCase):
             self.assertIsNotNone(picked)
             self.assertEqual(picked.style_hash, revs[2].style_hash)
 
+    def test_prepare_sld_normalizes_qgis_hatches_brushes_and_custom_shapes(self) -> None:
+        raw_sld = """<?xml version="1.0" encoding="UTF-8"?>
+<StyledLayerDescriptor xmlns="http://www.opengis.net/sld" xmlns:se="http://www.opengis.net/se" xmlns:ogc="http://www.opengis.net/ogc" version="1.1.0">
+  <NamedLayer>
+    <se:Name>aires</se:Name>
+    <UserStyle>
+      <se:FeatureTypeStyle>
+        <se:Rule>
+          <se:PolygonSymbolizer>
+            <se:Fill>
+              <se:GraphicFill>
+                <se:Graphic>
+                  <se:Mark>
+                    <se:WellKnownName>horline</se:WellKnownName>
+                    <se:Stroke><se:SvgParameter name="stroke">#000000</se:SvgParameter></se:Stroke>
+                  </se:Mark>
+                  <se:Size>7</se:Size>
+                  <se:Rotation><ogc:Literal>45</ogc:Literal></se:Rotation>
+                </se:Graphic>
+              </se:GraphicFill>
+            </se:Fill>
+          </se:PolygonSymbolizer>
+          <se:PolygonSymbolizer>
+            <se:Fill>
+              <se:GraphicFill>
+                <se:Graphic>
+                  <se:Mark>
+                    <se:WellKnownName>horline</se:WellKnownName>
+                    <se:Stroke><se:SvgParameter name="stroke">#000000</se:SvgParameter></se:Stroke>
+                  </se:Mark>
+                  <se:Size>7</se:Size>
+                  <se:Rotation><ogc:Literal>135</ogc:Literal></se:Rotation>
+                </se:Graphic>
+              </se:GraphicFill>
+            </se:Fill>
+          </se:PolygonSymbolizer>
+          <se:PolygonSymbolizer>
+            <se:Fill>
+              <se:GraphicFill>
+                <se:Graphic>
+                  <se:Mark>
+                    <se:WellKnownName>brush://dense4</se:WellKnownName>
+                    <se:Fill><se:SvgParameter name="fill">#16a34a</se:SvgParameter></se:Fill>
+                  </se:Mark>
+                </se:Graphic>
+              </se:GraphicFill>
+            </se:Fill>
+          </se:PolygonSymbolizer>
+          <se:PolygonSymbolizer>
+            <se:Fill>
+              <se:GraphicFill>
+                <se:Graphic>
+                  <se:Mark>
+                    <se:WellKnownName>x</se:WellKnownName>
+                    <se:Stroke><se:SvgParameter name="stroke">#dc2626</se:SvgParameter></se:Stroke>
+                  </se:Mark>
+                </se:Graphic>
+              </se:GraphicFill>
+            </se:Fill>
+          </se:PolygonSymbolizer>
+          <se:PolygonSymbolizer>
+            <se:Fill>
+              <se:GraphicFill>
+                <se:Graphic>
+                  <se:Mark>
+                    <se:WellKnownName>line</se:WellKnownName>
+                    <se:Stroke><se:SvgParameter name="stroke">#4daf4a</se:SvgParameter></se:Stroke>
+                  </se:Mark>
+                </se:Graphic>
+              </se:GraphicFill>
+            </se:Fill>
+          </se:PolygonSymbolizer>
+          <se:PointSymbolizer>
+            <se:Graphic>
+              <se:Mark>
+                <se:WellKnownName>diamond</se:WellKnownName>
+                <se:Fill><se:SvgParameter name="fill">#22c55e</se:SvgParameter></se:Fill>
+                <se:Stroke><se:SvgParameter name="stroke">#14532d</se:SvgParameter></se:Stroke>
+              </se:Mark>
+              <se:Size>10</se:Size>
+            </se:Graphic>
+          </se:PointSymbolizer>
+        </se:Rule>
+      </se:FeatureTypeStyle>
+    </UserStyle>
+  </NamedLayer>
+</StyledLayerDescriptor>"""
+
+        prep = StyleEngine().prepare_sld(raw_sld, "aires")
+        self.assertIn("shape://slash", prep.sld_xml)
+        self.assertIn("shape://backslash", prep.sld_xml)
+        self.assertIn("<se:Size>9.9</se:Size>", prep.sld_xml)
+        self.assertIn("shape://times", prep.sld_xml)
+        self.assertIn("shape://vertline", prep.sld_xml)
+        self.assertNotIn(">horline<", prep.sld_xml)
+        self.assertNotIn("brush://dense4", prep.sld_xml)
+        self.assertNotIn(">diamond<", prep.sld_xml)
+        dense_assets = [k for k in prep.svg_assets if k.startswith("dense4_")]
+        diamond_assets = [k for k in prep.svg_assets if k.startswith("diamond_")]
+        self.assertEqual(len(dense_assets), 1)
+        self.assertEqual(len(diamond_assets), 1)
+        self.assertIn("#16a34a", prep.svg_assets[dense_assets[0]].decode("utf-8"))
+        self.assertIn("#22c55e", prep.svg_assets[diamond_assets[0]].decode("utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()
