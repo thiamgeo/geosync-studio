@@ -49,6 +49,12 @@ class AutoSyncController(QObject):
         "committedFeaturesRemoved",
         "committedAttributeValuesChanges",
         "committedGeometriesChanges",
+        "attributeValueChanged",
+        "committedAttributesAdded",
+        "committedAttributesDeleted",
+        "editingStopped",
+        "dataChanged",
+        "subsetStringChanged",
     )
     _LAYER_SIGNALS = _STYLE_SIGNALS + _DATA_SIGNALS
 

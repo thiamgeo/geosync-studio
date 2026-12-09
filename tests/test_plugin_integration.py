@@ -780,6 +780,75 @@ class TestPluginIntegration(unittest.TestCase):
             plugin.unload()
             main_win.deleteLater()
 
+    def test_webgis_cache_reexports_modified_gpkg_even_after_incremental_sync(self) -> None:
+        """Modifying GPKG attributes must re-export fresh GeoJSON even when dirty_data_layer_ids is empty."""
+        if not (QGIS_PLUGINS_DIR / "geosync_studio" / "__init__.py").is_file():
+            self.skipTest("Dev junction not present in QGIS plugins folder")
+
+        import gc
+        import json
+        import os
+        import time
+        from qgis.core import QgsProject, QgsVectorFileWriter, QgsVectorLayer
+        from qgis.PyQt.QtWidgets import QMainWindow
+        import geosync_studio
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            gpkg_path = Path(tmp_dir) / "infra.gpkg"
+            mem = QgsVectorLayer("Point?crs=EPSG:4326&field=Nom_Infras:string", "InfraTest", "memory")
+            from qgis.core import QgsFeature, QgsGeometry, QgsPointXY
+
+            ft = QgsFeature(mem.fields())
+            ft.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(-17.3, 14.78)))
+            ft.setAttribute("Nom_Infras", "11")
+            mem.dataProvider().addFeatures([ft])
+
+            opts = QgsVectorFileWriter.SaveVectorOptions()
+            opts.driverName = "GPKG"
+            opts.layerName = "infra_pts"
+            QgsVectorFileWriter.writeAsVectorFormatV3(mem, str(gpkg_path), QgsProject.instance().transformContext(), opts)
+
+            gpkg_layer = QgsVectorLayer(f"{gpkg_path}|layername=infra_pts", "InfraTest", "ogr")
+            self.assertTrue(gpkg_layer.isValid())
+            QgsProject.instance().addMapLayer(gpkg_layer)
+
+            main_win = QMainWindow()
+            iface = _FakeIface(main_win)
+            plugin = geosync_studio.classFactory(iface)
+            plugin.initGui()
+            try:
+                dock = plugin.dock
+                dist_dir = Path(tmp_dir) / "bundle_out"
+                dock.webgis_tab.build_standalone_bundle(dist_dir, embed_offline_js=False)
+                gj_file = dist_dir / "data" / "infratest.geojson"
+                self.assertTrue(gj_file.is_file())
+                fc1 = json.loads(gj_file.read_text(encoding="utf-8"))
+                self.assertEqual(fc1["features"][0]["properties"]["Nom_Infras"], "11")
+
+                # Edit GeoPackage attribute to "Mosque" and commit + ensure newer mtime
+                self.assertTrue(gpkg_layer.startEditing())
+                f0 = next(gpkg_layer.getFeatures())
+                idx = gpkg_layer.fields().indexOf("Nom_Infras")
+                self.assertTrue(gpkg_layer.changeAttributeValue(f0.id(), idx, "Mosque"))
+                self.assertTrue(gpkg_layer.commitChanges())
+                now_ns = time.time_ns() + 2_000_000_000
+                os.utime(gpkg_path, ns=(now_ns, now_ns))
+
+                # Incremental style-only call (dirty_data_layer_ids=set()) MUST detect stale file & re-export!
+                dock.webgis_tab.build_standalone_bundle(
+                    dist_dir,
+                    embed_offline_js=False,
+                    dirty_data_layer_ids=set(),
+                )
+                fc2 = json.loads(gj_file.read_text(encoding="utf-8"))
+                self.assertEqual(fc2["features"][0]["properties"]["Nom_Infras"], "Mosque")
+            finally:
+                QgsProject.instance().removeMapLayer(gpkg_layer.id())
+                del gpkg_layer
+                gc.collect()
+                plugin.unload()
+                main_win.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()

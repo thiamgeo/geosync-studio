@@ -13,6 +13,7 @@ from pathlib import Path
 
 _logger = logging.getLogger(__name__)
 
+from qgis.core import QgsProject, QgsVectorLayer
 from qgis.PyQt.QtCore import QByteArray, QSettings, QTimer, QUrl, pyqtSignal
 from qgis.PyQt.QtGui import QColor, QDesktopServices, QIntValidator, QPainter, QPixmap
 from qgis.PyQt.QtWidgets import (
@@ -809,15 +810,41 @@ class WebGISTab(QWidget):
             "crs": str(lyr.crs_authid or ""),
             "feature_count": int(lyr.feature_count or 0),
         }
+        qlayer = QgsProject.instance().mapLayer(lyr.layer_id)
+        is_modified = False
+        if isinstance(qlayer, QgsVectorLayer) and qlayer.isValid():
+            sig["fields"] = [f.name() for f in qlayer.fields()]
+            sig["subset"] = str(qlayer.subsetString() or "")
+            sig["joins"] = len(qlayer.vectorJoins()) if hasattr(qlayer, "vectorJoins") else 0
+            is_modified = bool(qlayer.isModified())
+            sig["is_modified"] = is_modified
+
         raw_path = str(getattr(lyr, "local_path", "") or "").split("|", 1)[0].strip()
-        if raw_path:
+        if raw_path and not is_modified:
             try:
                 p = Path(raw_path)
                 if p.is_file():
                     st = p.stat()
+                    mtime_ns = getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9))
+                    sidecar_stats: list[list] = []
+                    mtimes = [mtime_ns]
+                    sidecar_paths = [Path(f"{p}-wal"), Path(f"{p}-journal")]
+                    if p.suffix.lower() == ".shp":
+                        sidecar_paths.append(p.with_suffix(".dbf"))
+                    for sc in sidecar_paths:
+                        try:
+                            if sc.is_file():
+                                sc_st = sc.stat()
+                                sc_mt = getattr(sc_st, "st_mtime_ns", int(sc_st.st_mtime * 1e9))
+                                sidecar_stats.append([sc.name, sc_st.st_size, sc_mt])
+                                mtimes.append(sc_mt)
+                        except OSError:
+                            pass
                     sig["file_path"] = str(p)
                     sig["file_size"] = st.st_size
-                    sig["file_mtime_ns"] = getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9))
+                    sig["file_mtime_ns"] = mtime_ns
+                    sig["sidecars"] = sidecar_stats
+                    sig["max_src_mtime_ns"] = max(mtimes)
                     sig["is_file"] = True
                     return sig
             except OSError:
@@ -877,16 +904,55 @@ class WebGISTab(QWidget):
             )
             cur_sig = self._layer_data_signature(lyr, pub)
             prev_entry = layer_cache.get(lyr.layer_id) if isinstance(layer_cache.get(lyr.layer_id), dict) else None
+            sig_matches = bool(prev_entry and prev_entry.get("sig") == cur_sig)
+            is_pending_dirty = lyr.layer_id in self._pending_cf_data_dirty_ids
+
+            cand_files = (
+                existing_gz
+                if (existing_gz and max_asset_bytes is not None)
+                else ([gj_path] if gj_path.is_file() else [])
+            )
+            artifact_mtime_ns = 0
+            if cand_files:
+                try:
+                    artifact_mtime_ns = min(
+                        getattr(fp.stat(), "st_mtime_ns", int(fp.stat().st_mtime * 1e9))
+                        for fp in cand_files
+                    )
+                except OSError:
+                    artifact_mtime_ns = 0
+            src_mtime_ns = int(cur_sig.get("max_src_mtime_ns") or 0)
+            artifact_fresh = bool(cand_files) and (
+                not bool(cur_sig.get("is_file")) or artifact_mtime_ns >= src_mtime_ns
+            )
+
             if incremental:
-                can_reuse_existing = lyr.layer_id not in dirty_data_layer_ids
+                if cur_sig.get("is_file"):
+                    can_reuse_existing = (
+                        (lyr.layer_id not in dirty_data_layer_ids)
+                        and (not is_pending_dirty)
+                        and sig_matches
+                        and artifact_fresh
+                    )
+                else:
+                    can_reuse_existing = (
+                        (lyr.layer_id not in dirty_data_layer_ids)
+                        and (not is_pending_dirty)
+                        and sig_matches
+                        and (not cur_sig.get("is_modified"))
+                        and bool(cand_files)
+                    )
             else:
-                is_pending_dirty = lyr.layer_id in self._pending_cf_data_dirty_ids
-                sig_matches = bool(prev_entry and prev_entry.get("sig") == cur_sig)
-                # Always re-export non-file (PostGIS / memory) layers on manual runs so geometry/attribute
-                # edits with unchanged feature counts are never served stale.
-                can_reuse_existing = (not is_pending_dirty) and bool(cur_sig.get("is_file")) and sig_matches
+                # Always re-export non-file (PostGIS / memory) or dirty/stale layers on manual runs.
+                can_reuse_existing = (
+                    (not is_pending_dirty)
+                    and bool(cur_sig.get("is_file"))
+                    and sig_matches
+                    and artifact_fresh
+                )
 
             reused_urls: list[str] = []
+            reexported = False
             if can_reuse_existing and existing_gz and max_asset_bytes is not None:
                 if cache_key in self._geojson_meta_cache:
                     bnd, fields = self._geojson_meta_cache[cache_key]
@@ -907,9 +973,13 @@ class WebGISTab(QWidget):
                 _, bnd, fields = qgis_adapter.export_layer_to_geojson(lyr.layer_id, str(gj_path))
                 self._geojson_meta_cache[cache_key] = (bnd, fields)
                 geojson_sources[pub] = gj_path
+                reexported = True
 
             self._session_exported_layer_ids.add(lyr.layer_id)
-            new_layer_cache[lyr.layer_id] = {"sig": cur_sig}
+            if reexported or (sig_matches and artifact_fresh):
+                new_layer_cache[lyr.layer_id] = {"sig": cur_sig}
+            elif prev_entry is not None:
+                new_layer_cache[lyr.layer_id] = prev_entry
 
             if bnd:
                 bounds_list.append(bnd)
