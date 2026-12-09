@@ -252,6 +252,7 @@ class GeoSyncDockWidget(QDockWidget):
         # Signal wiring
         self.connection_tab.next_requested.connect(lambda: self.tabs.setCurrentIndex(1))
         self.connection_tab.connection_validated.connect(lambda ok: self._mark_step_done(0, bool(ok)))
+        self.connection_tab.mode_changed.connect(lambda _mode: self.publish_tab.update_summary())
         self.layers_tab.next_requested.connect(lambda: self.tabs.setCurrentIndex(2))
         self.layers_tab.layers_changed.connect(self.publish_tab.update_summary)
         self.layers_tab.layers_changed.connect(

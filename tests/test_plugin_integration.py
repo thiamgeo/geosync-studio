@@ -740,6 +740,46 @@ class TestPluginIntegration(unittest.TestCase):
             plugin.unload()
             main_win.deleteLater()
 
+    def test_connection_mode_toggle_postgis_back_to_geopackage(self) -> None:
+        """Verify switching PostGIS -> GeoPackage automatique properly updates mode and summary."""
+        if not (QGIS_PLUGINS_DIR / "geosync_studio" / "__init__.py").is_file():
+            self.skipTest("Dev junction not present in QGIS plugins folder")
+
+        from qgis.PyQt.QtWidgets import QMainWindow
+        import geosync_studio
+
+        main_win = QMainWindow()
+        iface = _FakeIface(main_win)
+        plugin = geosync_studio.classFactory(iface)
+        plugin.initGui()
+        from geosync_studio import qgis_adapter
+
+        prev_mode, prev_pg_conn, prev_imp = qgis_adapter.load_data_mode_settings()
+        try:
+            dock = plugin.dock
+            ct = dock.connection_tab
+            pt = dock.publish_tab
+            ct.pg_db_edit.setText("test_extension")
+
+            for _cycle in range(2):
+                ct.seg_pg_btn.click()
+                self.assertEqual(ct.get_data_mode(), "postgis")
+                self.assertTrue(ct.radio_pg.isChecked())
+                self.assertFalse(ct.radio_gpkg.isChecked())
+                self.assertIsNotNone(ct.get_postgis_config())
+                self.assertTrue(pt.sum_mode_lbl.text().startswith("PostGIS (test_extension)"))
+
+                ct.seg_gpkg_btn.click()
+                self.assertEqual(ct.get_data_mode(), "geopackage")
+                self.assertFalse(ct.radio_pg.isChecked())
+                self.assertTrue(ct.radio_gpkg.isChecked())
+                self.assertIsNone(ct.get_postgis_config())
+                self.assertIn("GeoPackage", pt.sum_mode_lbl.text())
+        finally:
+            qgis_adapter.save_data_mode_settings(prev_mode, prev_pg_conn, prev_imp)
+            plugin.unload()
+            main_win.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()

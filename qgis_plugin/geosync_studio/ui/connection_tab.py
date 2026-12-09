@@ -51,12 +51,14 @@ class ConnectionTab(QWidget):
 
     connection_validated = pyqtSignal(bool)
     next_requested = pyqtSignal()
+    mode_changed = pyqtSignal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._pg_connections: list[PostGISConfig] = []
         self._gs_connected = False
         self._pg_details_visible = False
+        self._data_mode: str = "geopackage"
         self._build_ui()
         self._load_initial_state()
 
@@ -192,8 +194,10 @@ class ConnectionTab(QWidget):
         )
 
         # Segmented mode switcher (also keeps hidden radio_gpkg/radio_pg synced for API parity)
-        self.radio_gpkg = QRadioButton()
-        self.radio_pg = QRadioButton()
+        self.radio_gpkg = QRadioButton(self)
+        self.radio_pg = QRadioButton(self)
+        self.radio_gpkg.setAutoExclusive(False)
+        self.radio_pg.setAutoExclusive(False)
         self.radio_gpkg.setVisible(False)
         self.radio_pg.setVisible(False)
 
@@ -207,13 +211,13 @@ class ConnectionTab(QWidget):
         self.seg_gpkg_btn.setObjectName("SegmentBtn")
         self.seg_gpkg_btn.setFocusPolicy(QT_NO_FOCUS)
         self.seg_gpkg_btn.setCursor(QT_POINTING_HAND)
-        self.seg_gpkg_btn.clicked.connect(lambda: self._set_mode("geopackage"))
+        self.seg_gpkg_btn.clicked.connect(lambda: self._set_mode("geopackage", persist=True))
 
         self.seg_pg_btn = QPushButton(tr("PostGIS direct (QGIS)"))
         self.seg_pg_btn.setObjectName("SegmentBtn")
         self.seg_pg_btn.setFocusPolicy(QT_NO_FOCUS)
         self.seg_pg_btn.setCursor(QT_POINTING_HAND)
-        self.seg_pg_btn.clicked.connect(lambda: self._set_mode("postgis"))
+        self.seg_pg_btn.clicked.connect(lambda: self._set_mode("postgis", persist=True))
 
         seg_layout.addWidget(self.seg_gpkg_btn, 1)
         seg_layout.addWidget(self.seg_pg_btn, 1)
@@ -343,8 +347,9 @@ class ConnectionTab(QWidget):
         layout.addWidget(src_card)
         layout.addStretch(1)
 
-    def _set_mode(self, mode: str) -> None:
+    def _set_mode(self, mode: str, persist: bool = False) -> None:
         is_pg = mode == "postgis"
+        self._data_mode = "postgis" if is_pg else "geopackage"
         self.radio_pg.setChecked(is_pg)
         self.radio_gpkg.setChecked(not is_pg)
 
@@ -356,6 +361,9 @@ class ConnectionTab(QWidget):
 
         self.gpkg_hint_lbl.setVisible(not is_pg)
         self.pg_panel.setVisible(is_pg)
+        if persist:
+            self.save_settings()
+        self.mode_changed.emit(self._data_mode)
 
     def _toggle_pg_details(self) -> None:
         self._pg_details_visible = not self._pg_details_visible
@@ -455,7 +463,7 @@ class ConnectionTab(QWidget):
         )
 
     def get_data_mode(self) -> str:
-        return "postgis" if self.radio_pg.isChecked() else "geopackage"
+        return self._data_mode
 
     def get_postgis_config(self) -> PostGISConfig | None:
         if self.get_data_mode() != "postgis":
