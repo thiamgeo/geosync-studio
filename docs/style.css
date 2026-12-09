@@ -461,6 +461,10 @@ pre code {
   max-width: 440px;
 }
 
+.figure.cf-shot img {
+  max-width: 720px;
+}
+
 .figcaption {
   margin-top: 7px;
   font-size: 13px;
