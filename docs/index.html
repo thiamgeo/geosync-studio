@@ -129,11 +129,11 @@
         </ol>
 
         <div class="admonition note">
-          <p class="admonition-title">Dépôt XML direct (mises à jour automatiques)</p>
+          <p class="admonition-title">Dépôt XML direct (activer la recherche GeoSync Studio dès maintenant)</p>
           <div class="admonition-body">
             <p>
-              Si l'extension n'est pas encore visible dans le catalogue officiel QGIS, ajoutez l'URL suivante dans
-              <strong>Extensions &rarr; Paramètres &rarr; Dépôts d'extensions &rarr; Ajouter...</strong> pour activer la recherche directe :
+              Si l'extension n'apparaît pas encore dans le catalogue officiel QGIS, ajoutez une seule fois l'URL suivante dans
+              <strong>Extensions &rarr; Paramètres &rarr; Dépôts d'extensions &rarr; Ajouter...</strong> pour activer la recherche directe et les mises à jour automatiques :
             </p>
             <div class="repo-copy-box">
               <code id="repo-xml-url">https://thiamgeo.github.io/geosync-studio/plugins.xml</code>
@@ -142,14 +142,44 @@
           </div>
         </div>
 
+        <div class="figure cf-shot">
+          <img src="screenshots/install_step1_menu.png" alt="Menu QGIS Extensions puis Installer/Gérer les extensions" />
+          <div class="figcaption">Étape 1 — Ouvrir le gestionnaire depuis <code>Extensions &rarr; Installer/Gérer les extensions</code>.</div>
+        </div>
+
+        <div class="figure cf-shot">
+          <img src="screenshots/install_step2_settings_add_repo.png" alt="Onglet Paramètres puis bouton Ajouter dans QGIS" />
+          <div class="figcaption">Étape 2 — Aller dans <code>Paramètres</code> (1) puis cliquer sur <code>Ajouter...</code> (2).</div>
+        </div>
+
+        <div class="figure cf-shot">
+          <img src="screenshots/install_step3_add_xml_repo.png" alt="Saisie du nom GeoSync Studio et de l'URL plugins.xml dans QGIS" />
+          <div class="figcaption">Étape 3 — Saisir le nom <code>GeoSync Studio</code> (1), coller l'URL <code>https://thiamgeo.github.io/geosync-studio/plugins.xml</code> (2) et valider par <code>OK</code> (3).</div>
+        </div>
+
+        <div class="figure cf-shot">
+          <img src="screenshots/install_step4_search_install.png" alt="Recherche de GeoSync Studio dans l'onglet Toutes et installation" />
+          <div class="figcaption">Étape 4 — Ouvrir l'onglet <code>Toutes</code> (1), rechercher <code>GeoSync Studio</code> (2), sélectionner l'extension (3) et cliquer sur <code>Installer l'extension</code> (4).</div>
+        </div>
+
         <h3>Option 2 — Installation manuelle depuis un fichier ZIP</h3>
         <ol>
           <li>Téléchargez <code>geosync_studio.zip</code> depuis la page des
             <a href="https://github.com/thiamgeo/geosync-studio/releases/latest" target="_blank" rel="noopener noreferrer">Releases GitHub</a>.
           </li>
           <li>Dans QGIS, ouvrez <strong>Extensions &rarr; Installer/Gérer les extensions... &rarr; Installer depuis un ZIP</strong>.</li>
-          <li>Sélectionnez l'archive téléchargée et cliquez sur <strong>Installer l'extension</strong>.</li>
+          <li>Sélectionnez <code>geosync_studio.zip</code> et cliquez sur <strong>Installer l'extension</strong>.</li>
         </ol>
+
+        <div class="figure cf-shot">
+          <img src="screenshots/install_zip_step1_github_release.png" alt="Téléchargement de geosync_studio.zip depuis GitHub Releases" />
+          <div class="figcaption">Option ZIP (1/2) — Télécharger <code>geosync_studio.zip</code> depuis les Releases GitHub.</div>
+        </div>
+
+        <div class="figure cf-shot">
+          <img src="screenshots/install_zip_step2_qgis_zip.png" alt="Onglet Installer depuis un ZIP dans QGIS avec geosync_studio.zip sélectionné" />
+          <div class="figcaption">Option ZIP (2/2) — Ouvrir <code>Installer depuis un ZIP</code> (1), choisir <code>geosync_studio.zip</code> (2) et cliquer sur <code>Installer l'extension</code> (3).</div>
+        </div>
       </section>
 
       <section class="doc-section" id="demarrage-rapide">
