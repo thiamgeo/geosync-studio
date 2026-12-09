@@ -276,17 +276,23 @@ _TRANSLATIONS_EN: dict[str, str] = {
     "Hébergement HTTPS gratuit • fonctionne même sans GeoServer": "Free HTTPS hosting • works even without GeoServer",
     "Configuration en 1 minute": "1-Minute Setup",
     (
-        '1. <a href="https://dash.cloudflare.com/sign-up">Créer un compte gratuit Cloudflare</a><br/>'
-        '2. <a href="https://dash.cloudflare.com/profile/api-tokens">Créer un Token API</a> '
-        '(Modèle personnalisé → Compte → <b>Cloudflare Pages : Edit</b>).<br/>'
-        "3. Collez le Token et votre <b>Account ID</b> (les 32 caractères dans l'URL dash.cloudflare.com/&lt;ID&gt;, "
-        "ou cochez <i>Account Settings: Read</i> pour l'auto-détection)."
+        '1. <a href="https://dash.cloudflare.com/sign-up">Créer un compte Cloudflare gratuit</a><br/>'
+        '2. Ouvrez <a href="https://dash.cloudflare.com/profile/api-tokens">API Tokens → Create Token → Create Custom Token</a> '
+        'et sélectionnez <b>uniquement ces 2 permissions</b> :<br/>'
+        '&nbsp;&nbsp;☑ <b>Account → Cloudflare Pages → Edit</b> <i>(obligatoire : publication)</i><br/>'
+        '&nbsp;&nbsp;☑ <b>Account → Account Settings → Read</b> <i>(recommandé : auto-détection Account ID)</i><br/>'
+        '&nbsp;&nbsp;☐ Ne cochez aucune autre permission (DNS, Zone, Workers, Billing...).<br/>'
+        '3. Collez le Token ci-dessous puis cliquez sur <b>Auto-détecter</b>. '
+        '<a href="https://thiamgeo.github.io/geosync-studio/#cloudflare-token">Guide complet ↗</a>'
     ): (
         '1. <a href="https://dash.cloudflare.com/sign-up">Create a free Cloudflare account</a><br/>'
-        '2. <a href="https://dash.cloudflare.com/profile/api-tokens">Create an API Token</a> '
-        '(Custom token → Account → <b>Cloudflare Pages: Edit</b>).<br/>'
-        '3. Paste the Token and your <b>Account ID</b> (the 32 chars in dash.cloudflare.com/&lt;ID&gt;, '
-        'or check <i>Account Settings: Read</i> for auto-detection).'
+        '2. Open <a href="https://dash.cloudflare.com/profile/api-tokens">API Tokens → Create Token → Create Custom Token</a> '
+        'and select <b>only these 2 permissions</b>:<br/>'
+        '&nbsp;&nbsp;☑ <b>Account → Cloudflare Pages → Edit</b> <i>(required: publishing)</i><br/>'
+        '&nbsp;&nbsp;☑ <b>Account → Account Settings → Read</b> <i>(recommended: Account ID auto-detection)</i><br/>'
+        '&nbsp;&nbsp;☐ Leave all other permissions unchecked (DNS, Zone, Workers, Billing...).<br/>'
+        '3. Paste the Token below and click <b>Auto-detect</b>. '
+        '<a href="https://thiamgeo.github.io/geosync-studio/#cloudflare-token">Full guide ↗</a>'
     ),
     "Token API Cloudflare": "Cloudflare API Token",
     "Collez votre jeton API Cloudflare (Pages: Edit)": "Paste your Cloudflare API token (Pages: Edit)",

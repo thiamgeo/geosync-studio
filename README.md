@@ -2,11 +2,11 @@
 
 <img src="qgis_plugin/geosync_studio/resources/icon.svg" alt="Logo GeoSync Studio" width="72" height="72" />
 
-# GeoSync Studio v1.0.1
+# GeoSync Studio v1.0.2
 
-**Publication fluide de projets QGIS vers GeoServer et GeoNode, avec diffusion de cartes WebGIS MapLibre GL JS 24h/24.**
+**Publication de projets QGIS vers GeoServer et GeoNode, avec diffusion de cartes WebGIS MapLibre GL JS 24h/24.**
 
-[![Version](https://img.shields.io/badge/version-1.0.1-2563EB?style=flat-square)](https://github.com/thiamgeo/geosync-studio/releases)
+[![Version](https://img.shields.io/badge/version-1.0.2-2563EB?style=flat-square)](https://github.com/thiamgeo/geosync-studio/releases)
 [![QGIS](https://img.shields.io/badge/QGIS-3.28%20%E2%86%92%204.x-589632?style=flat-square&logo=qgis&logoColor=white)](https://qgis.org/)
 [![Qt](https://img.shields.io/badge/Qt5%20%2F%20Qt6-Compatible-41CD52?style=flat-square)](https://github.com/thiamgeo/geosync-studio)
 [![Langues](https://img.shields.io/badge/i18n-FR%20%7C%20EN-0EA5E9?style=flat-square)](qgis_plugin/geosync_studio/i18n/__init__.py)
@@ -47,7 +47,7 @@
 | **PostGIS direct ou GeoPackage auto** | Auto-détecte les couches PostgreSQL du projet QGIS (`QgsAuthManager`) ou exporte automatiquement en GeoPackage sans configuration. |
 | **Symbologie SLD 1.1 haute fidélité** | Préserve symboles, classes, opacité, étiquettes/halos et embarque les SVG paramétriques en ZIP. |
 | **Live Sync et Rollback (< 1s)** | Diff SHA-256 pour ne pousser que les styles modifiés, purge automatique GeoWebCache (GWC) et historique restaurable sur 5 versions. |
-| **Cloudflare Pages 24h/24** | Déploiement HTTPS gratuit sans GeoServer requis, avec compression GZIP et découpage automatique sous 22 Mo pour les couches volumineuses, plus export hors-ligne `.zip`. |
+| **Cloudflare Pages 24h/24** | Déploiement HTTPS gratuit sans GeoServer requis, avec compression GZIP et découpage automatique sous 22 Mo pour les couches volumineuses, plus export hors-ligne `.zip`. [Guide Token API Cloudflare](https://thiamgeo.github.io/geosync-studio/#cloudflare-token). |
 | **Aperçu local Wi-Fi et SSE** | Serveur HTTP multi-appareils avec proxy GeoServer sans CORS, rechargement temps réel SSE et QR Code SVG intégré. |
 | **Connecteur GeoNode (API v2)** | Publication directe des données, styles SLD et résumés vers un portail GeoNode. |
 

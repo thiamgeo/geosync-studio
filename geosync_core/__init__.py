@@ -46,7 +46,7 @@ from .sync_manager import SyncManager
 from .webgis_builder import WebGISBuilder
 from .webgis_server import CloudflaredTunnel, WebGISServer, get_lan_ip
 
-__version__ = "1.0.1"
+__version__ = "1.0.2"
 
 __all__ = [
     "__version__",

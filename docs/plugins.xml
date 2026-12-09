@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <plugins>
-  <pyqgis_plugin name="GeoSync Studio" version="1.0.1">
+  <pyqgis_plugin name="GeoSync Studio" version="1.0.2">
     <description><![CDATA[Publish QGIS projects to GeoServer and GeoNode (live PostGIS, GeoPackage, real-time SLD sync) and share 24/7 MapLibre WebGIS maps.]]></description>
     <about><![CDATA[GeoSync Studio streamlines publishing QGIS projects to GeoServer and GeoNode (auto-detected PostGIS or zero-config GeoPackage, smart pre-flight diagnostics, high-fidelity SLD 1.1 with embedded parametric SVG icons/labels/opacity, SHA-256 Live Sync with GWC cache purge and 5-revision rollback, secret-free .geosync.json team profiles, FR/EN UI) and generates interactive MapLibre GL JS WebGIS maps deployable 24/7 to Cloudflare Pages, offline ZIP, or local Wi-Fi preview with QR Code.]]></about>
-    <version>1.0.1</version>
+    <version>1.0.2</version>
     <qgis_minimum_version>3.28</qgis_minimum_version>
     <qgis_maximum_version>4.99</qgis_maximum_version>
     <homepage>https://thiamgeo.github.io/geosync-studio/</homepage>
     <file_name>geosync_studio.zip</file_name>
     <icon>https://thiamgeo.github.io/geosync-studio/logo.svg</icon>
     <author_name>Cheikh THIAM</author_name>
-    <download_url>https://github.com/thiamgeo/geosync-studio/releases/download/v1.0.1/geosync_studio.zip</download_url>
+    <download_url>https://github.com/thiamgeo/geosync-studio/releases/download/v1.0.2/geosync_studio.zip</download_url>
     <uploaded_by>Cheikh THIAM</uploaded_by>
     <create_date>2026-12-07T00:00:00</create_date>
-    <update_date>2026-12-07T00:00:00</update_date>
+    <update_date>2026-12-09T12:20:00</update_date>
     <experimental>False</experimental>
     <deprecated>False</deprecated>
     <tracker>https://github.com/thiamgeo/geosync-studio/issues</tracker>

@@ -20,6 +20,16 @@
     });
   });
 
+  // Interactive checklist state for Cloudflare API token setup
+  document.querySelectorAll('.token-checklist input[type="checkbox"]').forEach((box) => {
+    box.addEventListener("change", () => {
+      const item = box.closest(".check-item");
+      if (item) {
+        item.classList.toggle("checked", box.checked);
+      }
+    });
+  });
+
   // Live sidebar + section filter
   if (searchInput) {
     searchInput.addEventListener("input", () => {

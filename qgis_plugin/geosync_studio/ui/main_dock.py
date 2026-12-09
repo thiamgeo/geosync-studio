@@ -81,7 +81,7 @@ class _StepperTabsAdapter(QObject):
 
 
 def _read_plugin_version() -> str:
-    """Read current plugin version string from metadata.txt (fallback 1.0.1)."""
+    """Read current plugin version string from metadata.txt (fallback 1.0.2)."""
     meta_path = Path(__file__).resolve().parent.parent / "metadata.txt"
     try:
         for line in meta_path.read_text(encoding="utf-8").splitlines():
@@ -91,7 +91,7 @@ def _read_plugin_version() -> str:
                     return ver
     except OSError:
         pass
-    return "1.0.1"
+    return "1.0.2"
 
 
 class GeoSyncDockWidget(QDockWidget):
@@ -144,8 +144,7 @@ class GeoSyncDockWidget(QDockWidget):
         top_row.addWidget(title_lbl, 0)
 
         ver = _read_plugin_version()
-        short_ver = ".".join(ver.split(".")[:2]) if "." in ver else ver
-        ver_pill = QLabel(f"v{short_ver}")
+        ver_pill = QLabel(f"v{ver}")
         ver_pill.setObjectName("VersionPill")
         ver_pill.setTextFormat(QT_PLAIN_TEXT)
         top_row.addWidget(ver_pill, 0)
