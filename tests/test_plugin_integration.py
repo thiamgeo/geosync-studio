@@ -903,15 +903,30 @@ class TestPluginIntegration(unittest.TestCase):
             self.assertEqual(cfg.name, new_db_name)
             self.assertTrue(pt.sum_mode_lbl.text().startswith(f"PostGIS ({new_db_name})"))
 
+            # Re-testing the now-registered DB and external change signals must never crash
+            with patch("geosync_studio.ui.connection_tab.PostGISInspector.test_connection") as mock_test2, \
+                 patch("geosync_studio.ui.connection_tab.PostGISInspector.list_spatial_tables") as mock_tables2:
+                mock_test2.return_value = {"postgis_version": "3.6 USE_GEOS=1"}
+                mock_tables2.return_value = []
+                ct.pg_db_edit.setText(new_db_name)
+                self.assertTrue(ct.test_postgis_connection())
+            ct._on_external_pg_connections_changed()
+            from qgis.PyQt.QtWidgets import QApplication
+            QApplication.processEvents()
+            self.assertEqual(
+                sum(1 for c in qgis_adapter.list_qgis_postgres_connections() if c.database == new_db_name),
+                1,
+            )
+
             # Refreshing while an unsaved DB name is typed must NOT erase the manual DB field
             ct.pg_db_edit.setText("unsaved_temp_db")
             ct.refresh_postgis_connections(preserve_manual=True)
             self.assertEqual(ct.pg_db_edit.text().strip(), "unsaved_temp_db")
         finally:
             try:
-                if md is not None and new_db_name in md.connections(False):
-                    md.deleteConnection(new_db_name)
-                    QSettings().sync()
+                s_clean = QSettings()
+                s_clean.remove(f"PostgreSQL/connections/{new_db_name}")
+                s_clean.sync()
             except Exception:
                 pass
             qgis_adapter._MEM_PASSWORD_CACHE.pop(f"pg:localhost:5432:{new_db_name}:postgres", None)

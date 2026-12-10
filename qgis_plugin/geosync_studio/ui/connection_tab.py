@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from qgis.core import QgsProviderRegistry
-from qgis.PyQt.QtCore import pyqtSignal
+from qgis.PyQt.QtCore import QTimer, pyqtSignal
 from qgis.PyQt.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -61,6 +61,7 @@ class ConnectionTab(QWidget):
         self._pg_details_visible = False
         self._data_mode: str = "geopackage"
         self._saving_pg_conn = False
+        self._pg_refresh_pending = False
         self._pg_provider_md = None
         self._build_ui()
         self._load_initial_state()
@@ -421,8 +422,13 @@ class ConnectionTab(QWidget):
         self._pg_provider_md = None
 
     def _on_external_pg_connections_changed(self, *_args) -> None:
-        if self._saving_pg_conn:
+        if self._saving_pg_conn or self._pg_refresh_pending:
             return
+        self._pg_refresh_pending = True
+        QTimer.singleShot(0, self._run_deferred_pg_refresh)
+
+    def _run_deferred_pg_refresh(self) -> None:
+        self._pg_refresh_pending = False
         try:
             _ = self.pg_conn_combo.count()
         except RuntimeError:

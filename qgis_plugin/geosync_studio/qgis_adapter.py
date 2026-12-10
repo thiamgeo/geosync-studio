@@ -181,25 +181,49 @@ def list_qgis_postgres_connections(
     resolve_passwords: bool = False,
     interactive: bool = False,
 ) -> list[PostGISConfig]:
-    """Return all PostgreSQL connections configured in QGIS Browser/QSettings."""
+    """Return all PostgreSQL connections configured in QGIS QSettings safely."""
     results: list[PostGISConfig] = []
-    try:
-        md = QgsProviderRegistry.instance().providerMetadata("postgres")
-        if md is None:
-            return results
-        try:
-            conns = md.connections(False)
-        except TypeError:
-            conns = md.connections()
-    except Exception:
-        return results
+    settings = QSettings()
+    settings.sync()
+    entries: list[dict[str, object]] = []
 
-    for conn_name, conn in conns.items():
+    settings.beginGroup("PostgreSQL/connections")
+    try:
+        for conn_name in sorted(settings.childGroups()):
+            host = str(settings.value(f"{conn_name}/host", "") or "localhost").strip() or "localhost"
+            port_str = str(settings.value(f"{conn_name}/port", "5432") or "5432").strip()
+            port = int(port_str) if port_str.isdigit() else 5432
+            database = str(settings.value(f"{conn_name}/database", "") or "").strip()
+            service = str(settings.value(f"{conn_name}/service", "") or "").strip()
+            if not database and not service:
+                continue
+            authcfg_id = str(settings.value(f"{conn_name}/authcfg", "") or "").strip()
+            username = str(settings.value(f"{conn_name}/username", "") or "").strip()
+            save_pw = str(settings.value(f"{conn_name}/savePassword", "false")).lower() == "true"
+            password = str(settings.value(f"{conn_name}/password", "") or "") if save_pw else ""
+            entries.append(
+                {
+                    "name": str(conn_name),
+                    "host": host,
+                    "port": port,
+                    "database": database or service,
+                    "authcfg_id": authcfg_id,
+                    "username": username,
+                    "password": password,
+                }
+            )
+    finally:
+        settings.endGroup()
+
+    for entry in entries:
         try:
-            uri = QgsDataSourceUri(conn.uri())
-            authcfg_id = str(uri.authConfigId() or "")
-            username = str(uri.username() or "")
-            password = str(uri.password() or "")
+            host = str(entry["host"])
+            port = int(entry["port"])
+            database = str(entry["database"])
+            authcfg_id = str(entry["authcfg_id"])
+            username = str(entry["username"])
+            password = str(entry["password"])
+
             if resolve_passwords and authcfg_id:
                 res_user, res_pw = resolve_authcfg(authcfg_id, interactive=interactive)
                 if res_user and not username:
@@ -207,28 +231,25 @@ def list_qgis_postgres_connections(
                 if res_pw and not password:
                     password = res_pw
 
-            host = str(uri.host() or "localhost")
-            port_str = str(uri.port() or "5432")
-            port = int(port_str) if port_str.isdigit() else 5432
-            database = str(uri.database() or "")
             if not password:
                 password = _MEM_PASSWORD_CACHE.get(f"pg:{host}:{port}:{database}:{username}", "")
                 if not password and not username:
                     password = _MEM_PASSWORD_CACHE.get(f"pg:{host}:{port}:{database}:", "")
+
             results.append(
                 PostGISConfig(
-                    name=str(conn_name),
+                    name=str(entry["name"]),
                     host=host,
                     port=port,
                     database=database,
-                    schema=str(uri.schema() or "public"),
+                    schema="public",
                     username=username,
                     password=password,
                     authcfg_id=authcfg_id,
                 )
             )
         except Exception as exc:
-            _logger.debug("Skipping PostgreSQL connection %s: %s", conn_name, exc)
+            _logger.debug("Skipping PostgreSQL connection %s: %s", entry.get("name"), exc)
             continue
     return results
 
@@ -237,7 +258,7 @@ def save_qgis_postgres_connection(
     pg_config: PostGISConfig,
     conn_name: str = "",
 ) -> str:
-    """Register or update a PostgreSQL connection in QGIS settings without plaintext passwords."""
+    """Register or update a PostgreSQL connection in QGIS QSettings without plaintext passwords."""
     target_db = (pg_config.database or "").strip()
     if not target_db:
         return ""
@@ -250,52 +271,44 @@ def save_qgis_postgres_connection(
     if target_pw:
         _MEM_PASSWORD_CACHE[f"pg:{target_host}:{target_port}:{target_db}:{target_user}"] = target_pw
 
-    try:
-        md = QgsProviderRegistry.instance().providerMetadata("postgres")
-        if md is None:
-            return ""
-        try:
-            conns = md.connections(False)
-        except TypeError:
-            conns = md.connections()
-    except Exception as exc:
-        _logger.debug("Unable to access PostgreSQL provider metadata: %s", exc)
-        return ""
+    settings = QSettings()
+    settings.sync()
 
+    existing_groups: list[str] = []
     existing_name = ""
     existing_authcfg = ""
-    existing_cfg: dict = {}
-    for name, conn in conns.items():
-        try:
-            u = QgsDataSourceUri(conn.uri())
-            c_host = str(u.host() or "localhost").strip() or "localhost"
-            c_port_str = str(u.port() or "5432")
+    settings.beginGroup("PostgreSQL/connections")
+    try:
+        existing_groups = list(settings.childGroups())
+        for name in existing_groups:
+            c_host = str(settings.value(f"{name}/host", "") or "localhost").strip() or "localhost"
+            c_port_str = str(settings.value(f"{name}/port", "5432") or "5432").strip()
             c_port = int(c_port_str) if c_port_str.isdigit() else 5432
-            c_db = str(u.database() or "").strip()
+            c_db = str(settings.value(f"{name}/database", "") or "").strip()
             if (c_host, c_port, c_db) == (target_host, target_port, target_db):
                 existing_name = str(name)
-                existing_authcfg = str(u.authConfigId() or "")
-                try:
-                    existing_cfg = dict(conn.configuration() or {})
-                except Exception:
-                    existing_cfg = {}
+                existing_authcfg = str(settings.value(f"{name}/authcfg", "") or "").strip()
                 break
-        except Exception:
-            continue
+    finally:
+        settings.endGroup()
 
+    existing_set = set(existing_groups)
     if existing_name:
         final_name = existing_name
     else:
-        base_name = (conn_name or pg_config.name or target_db).strip() or target_db
-        if base_name not in conns:
+        raw_base = (conn_name or pg_config.name or target_db).strip() or target_db
+        base_name = raw_base.replace("/", "_").replace("\\", "_")
+        if base_name not in existing_set:
             final_name = base_name
         else:
-            candidate = f"{target_db} ({target_host}:{target_port})"
-            if candidate not in conns:
+            safe_host = target_host.replace("/", "_").replace("\\", "_")
+            safe_db = target_db.replace("/", "_").replace("\\", "_")
+            candidate = f"{safe_db} ({safe_host}:{target_port})"
+            if candidate not in existing_set:
                 final_name = candidate
             else:
                 suffix = 2
-                while f"{candidate}_{suffix}" in conns:
+                while f"{candidate}_{suffix}" in existing_set:
                     suffix += 1
                 final_name = f"{candidate}_{suffix}"
 
@@ -322,38 +335,33 @@ def save_qgis_postgres_connection(
     elif cand_auth and not target_pw:
         authcfg_to_use = cand_auth
 
-    uri = QgsDataSourceUri()
-    config: dict = dict(existing_cfg)
-    config["savePassword"] = False
+    prefix = f"PostgreSQL/connections/{final_name}"
+    settings.setValue(f"{prefix}/host", target_host)
+    settings.setValue(f"{prefix}/port", str(target_port))
+    settings.setValue(f"{prefix}/database", target_db)
+    settings.setValue(f"{prefix}/authcfg", authcfg_to_use)
+    settings.setValue(f"{prefix}/savePassword", False)
     if authcfg_to_use:
-        uri.setConnection(target_host, str(target_port), target_db, "", "")
-        uri.setAuthConfigId(authcfg_to_use)
-        config["saveUsername"] = False
+        settings.setValue(f"{prefix}/username", "")
+        settings.setValue(f"{prefix}/saveUsername", False)
     else:
-        uri.setConnection(target_host, str(target_port), target_db, target_user, "")
-        config["saveUsername"] = bool(target_user)
-    config.setdefault("publicOnly", False)
+        settings.setValue(f"{prefix}/username", target_user)
+        settings.setValue(f"{prefix}/saveUsername", bool(target_user))
 
-    try:
-        conn = md.createConnection(uri.uri(False), config)
-        if conn is None:
-            return ""
-        md.saveConnection(conn, final_name)
-        QSettings().sync()
-    except Exception as exc:
-        _logger.debug("Failed to save PostgreSQL connection %s: %s", final_name, exc)
-        return ""
+    if not existing_name:
+        settings.setValue(f"{prefix}/service", "")
+        settings.setValue(f"{prefix}/sslmode", "SslPrefer")
+        settings.setValue(f"{prefix}/publicOnly", False)
+        settings.setValue(f"{prefix}/geometryColumnsOnly", False)
+        settings.setValue(f"{prefix}/dontResolveType", False)
+        settings.setValue(f"{prefix}/allowGeometrylessTables", False)
+        settings.setValue(f"{prefix}/estimatedMetadata", False)
+        settings.setValue(f"{prefix}/projectsInDatabase", False)
+        settings.setValue(f"{prefix}/metadataInDatabase", False)
+        settings.setValue(f"{prefix}/session_role", "")
+        settings.setValue(f"{prefix}/allowRasterOverviewTables", False)
 
-    try:
-        from qgis.utils import iface as qgis_iface
-
-        if qgis_iface is not None and hasattr(qgis_iface, "browserModel"):
-            browser_model = qgis_iface.browserModel()
-            if browser_model is not None:
-                browser_model.reload()
-    except Exception:
-        pass
-
+    settings.sync()
     return final_name
 
 
