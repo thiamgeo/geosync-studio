@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from qgis.core import QgsProviderRegistry
 from qgis.PyQt.QtCore import pyqtSignal
 from qgis.PyQt.QtWidgets import (
     QCheckBox,
@@ -59,8 +60,11 @@ class ConnectionTab(QWidget):
         self._gs_connected = False
         self._pg_details_visible = False
         self._data_mode: str = "geopackage"
+        self._saving_pg_conn = False
+        self._pg_provider_md = None
         self._build_ui()
         self._load_initial_state()
+        self._connect_pg_provider_signals()
 
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
@@ -250,7 +254,9 @@ class ConnectionTab(QWidget):
         self.pg_conn_combo.setToolTip(
             tr("Choisissez parmi vos connexions PostgreSQL enregistrées dans QGIS")
         )
-        self.pg_conn_combo.currentIndexChanged.connect(self._on_pg_conn_selected)
+        self.pg_conn_combo.currentIndexChanged.connect(
+            lambda _idx=0: self._on_pg_conn_selected(update_status=True)
+        )
         conn_row.addWidget(self.pg_conn_combo, 1)
 
         self.pg_detect_btn = QPushButton()
@@ -260,7 +266,9 @@ class ConnectionTab(QWidget):
         self.pg_detect_btn.setCursor(QT_POINTING_HAND)
         self.pg_detect_btn.setToolTip(tr("Ré-analyser les connexions PostgreSQL de QGIS"))
         self.pg_detect_btn.setFixedWidth(34)
-        self.pg_detect_btn.clicked.connect(lambda _chk=False: self.refresh_postgis_connections())
+        self.pg_detect_btn.clicked.connect(
+            lambda _chk=False: self.refresh_postgis_connections(preserve_manual=True)
+        )
         conn_row.addWidget(self.pg_detect_btn)
         pg_layout.addLayout(conn_row)
 
@@ -308,8 +316,9 @@ class ConnectionTab(QWidget):
         self.pg_pass_edit.setEchoMode(QT_PASSWORD_ECHO)
         attach_password_toggle(self.pg_pass_edit)
 
-        for edit in (self.pg_host_edit, self.pg_port_edit, self.pg_db_edit, self.pg_schema_edit):
+        for edit in (self.pg_host_edit, self.pg_port_edit, self.pg_schema_edit):
             edit.textChanged.connect(self._update_pg_summary_label)
+        self.pg_db_edit.textChanged.connect(self._on_pg_db_text_changed)
 
         pg_grid.addWidget(FieldLabel(tr("Hôte")), 0, 0)
         pg_grid.addWidget(FieldLabel(tr("Port")), 0, 1)
@@ -379,6 +388,47 @@ class ConnectionTab(QWidget):
         schema = self.pg_schema_edit.text().strip() or "public"
         self.pg_summary_lbl.setText(f"{host}:{port} • {db} ({schema})")
 
+    def _on_pg_db_text_changed(self) -> None:
+        self._update_pg_summary_label()
+        if self.get_data_mode() == "postgis":
+            self.mode_changed.emit("postgis")
+
+    def _connect_pg_provider_signals(self) -> None:
+        try:
+            md = QgsProviderRegistry.instance().providerMetadata("postgres")
+            if md is None:
+                return
+            self._pg_provider_md = md
+            for sig_name in ("connectionCreated", "connectionChanged", "connectionDeleted"):
+                sig = getattr(md, sig_name, None)
+                if sig is not None:
+                    sig.connect(self._on_external_pg_connections_changed)
+            self.destroyed.connect(self._disconnect_pg_provider_signals)
+        except Exception:
+            self._pg_provider_md = None
+
+    def _disconnect_pg_provider_signals(self, *_args) -> None:
+        md = getattr(self, "_pg_provider_md", None)
+        if md is None:
+            return
+        for sig_name in ("connectionCreated", "connectionChanged", "connectionDeleted"):
+            try:
+                sig = getattr(md, sig_name, None)
+                if sig is not None:
+                    sig.disconnect(self._on_external_pg_connections_changed)
+            except Exception:
+                pass
+        self._pg_provider_md = None
+
+    def _on_external_pg_connections_changed(self, *_args) -> None:
+        if self._saving_pg_conn:
+            return
+        try:
+            _ = self.pg_conn_combo.count()
+        except RuntimeError:
+            return
+        self.refresh_postgis_connections(preserve_manual=True, update_status=False)
+
     def _load_initial_state(self) -> None:
         gs = qgis_adapter.load_geoserver_settings()
         self.gs_url_edit.setText(gs.url or "http://localhost:8080/geoserver")
@@ -393,8 +443,19 @@ class ConnectionTab(QWidget):
         self.refresh_postgis_connections(preferred_name=pg_conn_name)
         self._set_mode("postgis" if mode == "postgis" else "geopackage")
 
-    def refresh_postgis_connections(self, preferred_name: str = "") -> None:
+    def refresh_postgis_connections(
+        self,
+        preferred_name: str = "",
+        preserve_manual: bool = False,
+        update_status: bool = True,
+    ) -> None:
         """Reload QGIS PostgreSQL connections and inspect active project PostGIS layers."""
+        cur_host = self.pg_host_edit.text().strip() or "localhost"
+        cur_port_txt = self.pg_port_edit.text().strip()
+        cur_port = int(cur_port_txt) if cur_port_txt.isdigit() else 5432
+        cur_db = self.pg_db_edit.text().strip()
+        prev_conn_name = str(self.pg_conn_combo.currentData() or "")
+
         detected = qgis_adapter.detect_project_postgis_connections()
         if detected:
             summary = ", ".join(
@@ -419,39 +480,66 @@ class ConnectionTab(QWidget):
             label = f"{conn.name} ({conn.database}@{conn.host}:{conn.port})"
             self.pg_conn_combo.addItem(label, conn.name)
 
-        target_name = preferred_name
-        if not target_name and detected and detected[0].get("connection_name"):
+        matched_manual = False
+        matched_manual_name = ""
+        if preserve_manual and cur_db:
+            for conn in self._pg_connections:
+                if (conn.host or "localhost") == cur_host and int(conn.port) == cur_port and conn.database == cur_db:
+                    matched_manual = True
+                    matched_manual_name = conn.name
+                    break
+
+        target_name = ""
+        if preferred_name and self.pg_conn_combo.findData(preferred_name) >= 0:
+            target_name = preferred_name
+        elif matched_manual_name:
+            target_name = matched_manual_name
+        elif preserve_manual and prev_conn_name and self.pg_conn_combo.findData(prev_conn_name) >= 0:
+            target_name = prev_conn_name
+        elif not preserve_manual and detected and detected[0].get("connection_name"):
             target_name = detected[0]["connection_name"]
+        elif prev_conn_name and self.pg_conn_combo.findData(prev_conn_name) >= 0:
+            target_name = prev_conn_name
 
         if target_name:
             idx = self.pg_conn_combo.findData(target_name)
             if idx >= 0:
                 self.pg_conn_combo.setCurrentIndex(idx)
         self.pg_conn_combo.blockSignals(False)
-        self._on_pg_conn_selected()
 
-    def _on_pg_conn_selected(self) -> None:
+        if preserve_manual and cur_db and not matched_manual:
+            self._update_pg_summary_label()
+            return
+
+        self._on_pg_conn_selected(update_status=update_status)
+
+    def _on_pg_conn_selected(self, update_status: bool = True) -> None:
         idx = self.pg_conn_combo.currentIndex()
         if idx < 0 or idx >= len(self._pg_connections):
             return
         cfg = self._pg_connections[idx]
         self.pg_host_edit.setText(cfg.host)
         self.pg_port_edit.setText(str(cfg.port))
+        self.pg_db_edit.blockSignals(True)
         self.pg_db_edit.setText(cfg.database)
+        self.pg_db_edit.blockSignals(False)
         self.pg_schema_edit.setText(cfg.schema or "public")
         self.pg_user_edit.setText(cfg.username)
         self.pg_pass_edit.setText(cfg.password)
         self._update_pg_summary_label()
-        if cfg.authcfg_id and not cfg.password:
-            self.pg_status.set_state(
-                "neutral",
-                tr("Connexion '{name}' (authcfg) — cliquez sur Tester PostGIS pour déverrouiller.", name=cfg.name),
-            )
-        elif cfg.username and cfg.password:
-            self.pg_status.set_state(
-                "neutral",
-                tr("Identifiants prêts pour '{db}' (tables existantes référencées sans duplication).", db=cfg.database),
-            )
+        if update_status:
+            if cfg.authcfg_id and not cfg.password:
+                self.pg_status.set_state(
+                    "neutral",
+                    tr("Connexion '{name}' (authcfg) — cliquez sur Tester PostGIS pour déverrouiller.", name=cfg.name),
+                )
+            elif cfg.username and cfg.password:
+                self.pg_status.set_state(
+                    "neutral",
+                    tr("Identifiants prêts pour '{db}' (tables existantes référencées sans duplication).", db=cfg.database),
+                )
+        if self.get_data_mode() == "postgis":
+            self.mode_changed.emit("postgis")
 
     def get_geoserver_config(self) -> GeoServerConfig:
         return GeoServerConfig(
@@ -468,23 +556,48 @@ class ConnectionTab(QWidget):
     def get_postgis_config(self) -> PostGISConfig | None:
         if self.get_data_mode() != "postgis":
             return None
+        host = self.pg_host_edit.text().strip() or "localhost"
         port_txt = self.pg_port_edit.text().strip()
         port = int(port_txt) if port_txt.isdigit() else 5432
-        conn_name = str(self.pg_conn_combo.currentData() or self.pg_db_edit.text().strip())
+        db = self.pg_db_edit.text().strip()
+        schema = self.pg_schema_edit.text().strip() or "public"
+        user = self.pg_user_edit.text().strip()
+        pw = self.pg_pass_edit.text()
+
         idx = self.pg_conn_combo.currentIndex()
-        authcfg_id = (
-            self._pg_connections[idx].authcfg_id
+        selected_cfg = (
+            self._pg_connections[idx]
             if 0 <= idx < len(self._pg_connections)
-            else ""
+            else None
         )
+        matches_selected_db = (
+            selected_cfg is not None
+            and selected_cfg.database == db
+            and (selected_cfg.host or "localhost") == host
+            and int(selected_cfg.port) == port
+        )
+        conn_name = selected_cfg.name if matches_selected_db else db
+        if matches_selected_db:
+            authcfg_id = selected_cfg.authcfg_id
+        elif (
+            selected_cfg is not None
+            and (selected_cfg.host or "localhost") == host
+            and int(selected_cfg.port) == port
+            and not user
+            and not pw
+        ):
+            authcfg_id = selected_cfg.authcfg_id
+        else:
+            authcfg_id = ""
+
         return PostGISConfig(
             name=conn_name,
-            host=self.pg_host_edit.text().strip() or "localhost",
+            host=host,
             port=port,
-            database=self.pg_db_edit.text().strip(),
-            schema=self.pg_schema_edit.text().strip() or "public",
-            username=self.pg_user_edit.text().strip(),
-            password=self.pg_pass_edit.text(),
+            database=db,
+            schema=schema,
+            username=user,
+            password=pw,
             authcfg_id=authcfg_id,
         )
 
@@ -620,21 +733,61 @@ class ConnectionTab(QWidget):
         pg_cfg = self.ensure_postgis_credentials_resolved(interactive=True)
         if pg_cfg is None:
             return False
+        was_registered = any(
+            (c.host or "localhost") == (pg_cfg.host or "localhost")
+            and int(c.port) == int(pg_cfg.port)
+            and c.database == pg_cfg.database
+            for c in self._pg_connections
+        )
         inspector = PostGISInspector()
         try:
             info = inspector.test_connection(pg_cfg)
             tables = inspector.list_spatial_tables(pg_cfg, schema=pg_cfg.schema or None)
             pg_ver = info.get("postgis_version") or tr("PostGIS absent")
-            self.pg_status.set_state(
-                "ok" if info.get("postgis_version") else "warning",
-                tr(
+
+            tested_schema = pg_cfg.schema or "public"
+            tested_user = pg_cfg.username
+            tested_pw = pg_cfg.password
+
+            self._saving_pg_conn = True
+            try:
+                saved_name = qgis_adapter.save_qgis_postgres_connection(pg_cfg)
+            finally:
+                self._saving_pg_conn = False
+
+            if saved_name:
+                self.refresh_postgis_connections(
+                    preferred_name=saved_name,
+                    preserve_manual=False,
+                    update_status=False,
+                )
+                self.pg_schema_edit.setText(tested_schema)
+                if tested_user and not self.pg_user_edit.text().strip():
+                    self.pg_user_edit.setText(tested_user)
+                if tested_pw and not self.pg_pass_edit.text():
+                    self.pg_pass_edit.setText(tested_pw)
+                self._update_pg_summary_label()
+
+            if not was_registered and saved_name:
+                status_msg = tr(
+                    "Connecté • '{db}' enregistrée dans QGIS ({ver} • {count} table(s))",
+                    db=pg_cfg.database,
+                    ver=pg_ver,
+                    count=len(tables),
+                )
+            else:
+                status_msg = tr(
                     "Connecté • '{db}' ({ver} • {count} table(s))",
                     db=pg_cfg.database,
                     ver=pg_ver,
                     count=len(tables),
-                ),
+                )
+            self.pg_status.set_state(
+                "ok" if info.get("postgis_version") else "warning",
+                status_msg,
             )
             self.save_settings()
+            self.mode_changed.emit(self.get_data_mode())
             return True
         except GeoSyncError as exc:
             self.pg_status.set_state("error", str(exc))

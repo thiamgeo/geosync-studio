@@ -849,6 +849,76 @@ class TestPluginIntegration(unittest.TestCase):
                 plugin.unload()
                 main_win.deleteLater()
 
+    def test_postgis_test_connection_registers_and_selects_new_db(self) -> None:
+        """Testing a newly created PostGIS database must register and select it in the QGIS dropdown."""
+        if not (QGIS_PLUGINS_DIR / "geosync_studio" / "__init__.py").is_file():
+            self.skipTest("Plugin not present in QGIS plugins folder")
+
+        from unittest.mock import patch
+        from qgis.core import QgsProviderRegistry
+        from qgis.PyQt.QtCore import QSettings
+        from qgis.PyQt.QtWidgets import QMainWindow
+        import geosync_studio
+
+        main_win = QMainWindow()
+        iface = _FakeIface(main_win)
+        plugin = geosync_studio.classFactory(iface)
+        plugin.initGui()
+        from geosync_studio import qgis_adapter
+
+        prev_mode, prev_pg_conn, prev_imp = qgis_adapter.load_data_mode_settings()
+        new_db_name = "geosync_test_new_db_xyz"
+        md = QgsProviderRegistry.instance().providerMetadata("postgres")
+        try:
+            dock = plugin.dock
+            ct = dock.connection_tab
+            pt = dock.publish_tab
+
+            ct.seg_pg_btn.click()
+            ct.pg_host_edit.setText("localhost")
+            ct.pg_port_edit.setText("5432")
+            ct.pg_db_edit.setText(new_db_name)
+            ct.pg_schema_edit.setText("public")
+            ct.pg_user_edit.setText("postgres")
+            ct.pg_pass_edit.setText("secret_test_pw")
+
+            with patch("geosync_studio.ui.connection_tab.PostGISInspector.test_connection") as mock_test, \
+                 patch("geosync_studio.ui.connection_tab.PostGISInspector.list_spatial_tables") as mock_tables:
+                mock_test.return_value = {"postgis_version": "3.6 USE_GEOS=1"}
+                mock_tables.return_value = []
+                ok = ct.test_postgis_connection()
+
+            self.assertTrue(ok)
+            conns = qgis_adapter.list_qgis_postgres_connections(resolve_passwords=False)
+            self.assertTrue(any(c.database == new_db_name for c in conns))
+            self.assertEqual(ct.pg_conn_combo.currentData(), new_db_name)
+            self.assertIn(new_db_name, ct.pg_conn_combo.currentText())
+            status_txt = ct.pg_status.text()
+            self.assertTrue("Connecté" in status_txt or "Connected" in status_txt, status_txt)
+            self.assertIn(new_db_name, status_txt)
+
+            cfg = ct.get_postgis_config()
+            self.assertIsNotNone(cfg)
+            self.assertEqual(cfg.database, new_db_name)
+            self.assertEqual(cfg.name, new_db_name)
+            self.assertTrue(pt.sum_mode_lbl.text().startswith(f"PostGIS ({new_db_name})"))
+
+            # Refreshing while an unsaved DB name is typed must NOT erase the manual DB field
+            ct.pg_db_edit.setText("unsaved_temp_db")
+            ct.refresh_postgis_connections(preserve_manual=True)
+            self.assertEqual(ct.pg_db_edit.text().strip(), "unsaved_temp_db")
+        finally:
+            try:
+                if md is not None and new_db_name in md.connections(False):
+                    md.deleteConnection(new_db_name)
+                    QSettings().sync()
+            except Exception:
+                pass
+            qgis_adapter._MEM_PASSWORD_CACHE.pop(f"pg:localhost:5432:{new_db_name}:postgres", None)
+            qgis_adapter.save_data_mode_settings(prev_mode, prev_pg_conn, prev_imp)
+            plugin.unload()
+            main_win.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()

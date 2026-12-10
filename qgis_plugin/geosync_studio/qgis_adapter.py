@@ -187,7 +187,10 @@ def list_qgis_postgres_connections(
         md = QgsProviderRegistry.instance().providerMetadata("postgres")
         if md is None:
             return results
-        conns = md.connections()
+        try:
+            conns = md.connections(False)
+        except TypeError:
+            conns = md.connections()
     except Exception:
         return results
 
@@ -204,14 +207,20 @@ def list_qgis_postgres_connections(
                 if res_pw and not password:
                     password = res_pw
 
+            host = str(uri.host() or "localhost")
             port_str = str(uri.port() or "5432")
             port = int(port_str) if port_str.isdigit() else 5432
+            database = str(uri.database() or "")
+            if not password:
+                password = _MEM_PASSWORD_CACHE.get(f"pg:{host}:{port}:{database}:{username}", "")
+                if not password and not username:
+                    password = _MEM_PASSWORD_CACHE.get(f"pg:{host}:{port}:{database}:", "")
             results.append(
                 PostGISConfig(
                     name=str(conn_name),
-                    host=str(uri.host() or "localhost"),
+                    host=host,
                     port=port,
-                    database=str(uri.database() or ""),
+                    database=database,
                     schema=str(uri.schema() or "public"),
                     username=username,
                     password=password,
@@ -222,6 +231,130 @@ def list_qgis_postgres_connections(
             _logger.debug("Skipping PostgreSQL connection %s: %s", conn_name, exc)
             continue
     return results
+
+
+def save_qgis_postgres_connection(
+    pg_config: PostGISConfig,
+    conn_name: str = "",
+) -> str:
+    """Register or update a PostgreSQL connection in QGIS settings without plaintext passwords."""
+    target_db = (pg_config.database or "").strip()
+    if not target_db:
+        return ""
+
+    target_host = (pg_config.host or "localhost").strip() or "localhost"
+    target_port = int(pg_config.port or 5432)
+    target_user = (pg_config.username or "").strip()
+    target_pw = pg_config.password or ""
+
+    if target_pw:
+        _MEM_PASSWORD_CACHE[f"pg:{target_host}:{target_port}:{target_db}:{target_user}"] = target_pw
+
+    try:
+        md = QgsProviderRegistry.instance().providerMetadata("postgres")
+        if md is None:
+            return ""
+        try:
+            conns = md.connections(False)
+        except TypeError:
+            conns = md.connections()
+    except Exception as exc:
+        _logger.debug("Unable to access PostgreSQL provider metadata: %s", exc)
+        return ""
+
+    existing_name = ""
+    existing_authcfg = ""
+    existing_cfg: dict = {}
+    for name, conn in conns.items():
+        try:
+            u = QgsDataSourceUri(conn.uri())
+            c_host = str(u.host() or "localhost").strip() or "localhost"
+            c_port_str = str(u.port() or "5432")
+            c_port = int(c_port_str) if c_port_str.isdigit() else 5432
+            c_db = str(u.database() or "").strip()
+            if (c_host, c_port, c_db) == (target_host, target_port, target_db):
+                existing_name = str(name)
+                existing_authcfg = str(u.authConfigId() or "")
+                try:
+                    existing_cfg = dict(conn.configuration() or {})
+                except Exception:
+                    existing_cfg = {}
+                break
+        except Exception:
+            continue
+
+    if existing_name:
+        final_name = existing_name
+    else:
+        base_name = (conn_name or pg_config.name or target_db).strip() or target_db
+        if base_name not in conns:
+            final_name = base_name
+        else:
+            candidate = f"{target_db} ({target_host}:{target_port})"
+            if candidate not in conns:
+                final_name = candidate
+            else:
+                suffix = 2
+                while f"{candidate}_{suffix}" in conns:
+                    suffix += 1
+                final_name = f"{candidate}_{suffix}"
+
+    authcfg_to_use = ""
+    cand_auth = (pg_config.authcfg_id or existing_authcfg or "").strip()
+    if cand_auth and target_pw:
+        cur_user, cur_pw = resolve_authcfg(cand_auth, interactive=False)
+        if cur_user == target_user and cur_pw == target_pw:
+            authcfg_to_use = cand_auth
+        else:
+            authcfg_to_use = _store_password_in_auth_manager(
+                auth_id=cand_auth,
+                name=f"GeoSync PostGIS ({final_name})",
+                username=target_user,
+                password=target_pw,
+            )
+    elif not cand_auth and target_pw:
+        authcfg_to_use = _store_password_in_auth_manager(
+            auth_id="",
+            name=f"GeoSync PostGIS ({final_name})",
+            username=target_user,
+            password=target_pw,
+        )
+    elif cand_auth and not target_pw:
+        authcfg_to_use = cand_auth
+
+    uri = QgsDataSourceUri()
+    config: dict = dict(existing_cfg)
+    config["savePassword"] = False
+    if authcfg_to_use:
+        uri.setConnection(target_host, str(target_port), target_db, "", "")
+        uri.setAuthConfigId(authcfg_to_use)
+        config["saveUsername"] = False
+    else:
+        uri.setConnection(target_host, str(target_port), target_db, target_user, "")
+        config["saveUsername"] = bool(target_user)
+    config.setdefault("publicOnly", False)
+
+    try:
+        conn = md.createConnection(uri.uri(False), config)
+        if conn is None:
+            return ""
+        md.saveConnection(conn, final_name)
+        QSettings().sync()
+    except Exception as exc:
+        _logger.debug("Failed to save PostgreSQL connection %s: %s", final_name, exc)
+        return ""
+
+    try:
+        from qgis.utils import iface as qgis_iface
+
+        if qgis_iface is not None and hasattr(qgis_iface, "browserModel"):
+            browser_model = qgis_iface.browserModel()
+            if browser_model is not None:
+                browser_model.reload()
+    except Exception:
+        pass
+
+    return final_name
 
 
 def detect_project_postgis_connections() -> list[dict]:

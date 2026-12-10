@@ -126,6 +126,9 @@ _TRANSLATIONS_EN: dict[str, str] = {
     "Erreur GeoServer": "GeoServer Error",
     "PostGIS absent": "PostGIS missing",
     "Connecté • '{db}' ({ver} • {count} table(s))": "Connected • '{db}' ({ver} • {count} table(s))",
+    "Connecté • '{db}' enregistrée dans QGIS ({ver} • {count} table(s))": (
+        "Connected • '{db}' saved in QGIS ({ver} • {count} table(s))"
+    ),
     # Step 2 — LayersTab
     "Étape 2 — Couches & Santé du projet": "Step 2 — Layers & Project Health",
     (
