@@ -35,6 +35,7 @@
       <a href="#etape-couches">2. Couches &amp; Santé du projet</a>
       <a href="#etape-publication">3. Publication, Live Sync &amp; GeoNode</a>
       <a href="#geoserver-rendu" class="sub">Aperçu WMS GeoServer</a>
+      <a href="#geonode-connecteur" class="sub">Connecteur GeoNode (API v2)</a>
       <a href="#etape-webgis">4. Carte WebGIS &amp; Partage</a>
       <a href="#cloudflare-token" class="sub">Token API Cloudflare</a>
       <a href="#visionneuse-maplibre" class="sub">Visionneuse MapLibre GL JS</a>
@@ -97,7 +98,12 @@
           <li><a href="#demarrage-rapide">Tutoriel de démarrage rapide</a></li>
           <li><a href="#etape-connexion">1. Connexion GeoServer et PostGIS</a></li>
           <li><a href="#etape-couches">2. Couches et santé du projet</a></li>
-          <li><a href="#etape-publication">3. Publication, Live Sync et GeoNode</a></li>
+          <li><a href="#etape-publication">3. Publication, Live Sync et GeoNode</a>
+            <ul>
+              <li><a href="#geoserver-rendu">Aperçu WMS GeoServer publié</a></li>
+              <li><a href="#geonode-connecteur">Connecteur GeoNode (API v2)</a></li>
+            </ul>
+          </li>
           <li><a href="#etape-webgis">4. Carte WebGIS et partage</a>
             <ul>
               <li><a href="#cloudflare-token">Configuration du Token API Cloudflare</a></li>
@@ -203,6 +209,67 @@
         <div class="figure">
           <img src="screenshots/geoserver_preview.png" alt="Rendu WMS OpenLayers dans GeoServer" />
           <div class="figcaption">Figure 5 — Rendu dans GeoServer OpenLayers d'un groupe de couches publié par GeoSync Studio.</div>
+        </div>
+
+        <h3 id="geonode-connecteur">Connecteur GeoNode (API v2)</h3>
+        <p>
+          Cette section optionnelle permet de publier directement vos couches et styles SLD vers un portail
+          <strong>GeoNode 3.3+ ou 4.x</strong> exposant l'API REST v2 (<code>/api/v2/datasets/</code> et <code>/api/v2/uploads/upload/</code>).
+          Elle n'est pas nécessaire si vous publiez uniquement vers GeoServer ou vers le WebGIS Cloudflare / Wi-Fi.
+        </p>
+
+        <table>
+          <thead>
+            <tr>
+              <th>Champ</th>
+              <th>Valeur attendue</th>
+              <th>Remarque</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>URL GeoNode</strong></td>
+              <td><code>https://mon-portail-geonode.org</code></td>
+              <td>Adresse racine du portail uniquement (sans <code>/catalogue/</code> ni <code>/api/v2/</code>).</td>
+            </tr>
+            <tr>
+              <td><strong>Utilisateur</strong></td>
+              <td>Identifiant du compte GeoNode</td>
+              <td>Doit disposer des droits d'import de jeux de données (ignoré en mode Bearer Token).</td>
+            </tr>
+            <tr>
+              <td><strong>Mot de passe ou Token API</strong></td>
+              <td>Mot de passe GeoNode ou jeton OAuth2</td>
+              <td>Saisissez votre mot de passe en mode classique, ou votre jeton API si le portail utilise OAuth2.</td>
+            </tr>
+            <tr>
+              <td><strong>Utiliser le secret comme Bearer Token OAuth2/API</strong></td>
+              <td>Décochée par défaut</td>
+              <td>Laisser décochée pour identifiant/mot de passe ; cocher uniquement pour envoyer <code>Authorization: Bearer &lt;token&gt;</code>.</td>
+            </tr>
+            <tr>
+              <td><strong>Résumé (métadonnées)</strong></td>
+              <td>Texte court facultatif</td>
+              <td>Enregistré automatiquement dans le champ <code>abstract</code> de chaque dataset publié.</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <ol>
+          <li>Cochez les couches à publier à l'étape <strong>2. Couches</strong>.</li>
+          <li>Dans <strong>3. Publier &rarr; Connecteur GeoNode (API v2)</strong>, cliquez sur <strong>Afficher</strong> puis renseignez l'<strong>URL GeoNode</strong> et vos identifiants (ou votre Bearer Token).</li>
+          <li>Cliquez sur <strong>Tester GeoNode</strong> : le plugin interroge <code>GET &lt;URL&gt;/api/v2/datasets/?page_size=1</code> et affiche le nombre de jeux de données disponibles si l'accès est accepté.</li>
+          <li>Cliquez sur <strong>Publier vers GeoNode</strong> : chaque couche vectorielle est exportée en GeoPackage (<code>.gpkg</code>) avec son style SLD (ou envoyée en GeoTIFF pour un raster) vers <code>POST &lt;URL&gt;/api/v2/uploads/upload/</code>, puis GeoNode crée la fiche de métadonnées et publie la couche dans son GeoServer intégré.</li>
+        </ol>
+
+        <div class="admonition note">
+          <p class="admonition-title">Note — GeoServer seul vs portail GeoNode</p>
+          <div class="admonition-body">
+            <p>
+              Ne saisissez pas l'URL d'un serveur GeoServer classique dans ce bloc : utilisez le bouton principal <strong>Publier sur GeoServer</strong> juste au-dessus.
+              Si le bouton <strong>Tester GeoNode</strong> indique <em>Authentification GeoNode refusée</em> alors que votre mot de passe est correct, le portail impose probablement OAuth2 : générez un jeton côté GeoNode (<em>Django OAuth Toolkit &rarr; Access tokens</em> ou <code>/o/token/</code>) et cochez <strong>Bearer Token</strong>.
+            </p>
+          </div>
         </div>
       </section>
 
@@ -350,6 +417,7 @@
           <li><strong>Aperçu Wi-Fi inaccessible depuis un téléphone ou un autre ordinateur :</strong> vérifiez que les deux appareils sont sur le même réseau Wi-Fi, utilisez l'URL LAN (<code>http://192.168...</code>) et non <code>127.0.0.1</code>, et passez le profil réseau Windows en <em>Réseau privé</em> (ou autorisez QGIS dans le pare-feu Windows).</li>
           <li><strong>Erreur Cloudflare sur l'Account ID :</strong> cliquez sur <strong>Auto-détecter</strong> avec la permission <code>Account Settings : Read</code>, ou collez les 32 caractères de l'URL <code>dash.cloudflare.com/&lt;ACCOUNT_ID&gt;</code>.</li>
           <li><strong>Couches volumineuses sur Cloudflare Pages :</strong> GeoSync Studio compresse en GZIP et découpe automatiquement les fichiers dépassant 22 Mo pour respecter la limite Cloudflare de 25 Mo par fichier.</li>
+          <li><strong>Authentification GeoNode refusée (HTTP 401/403) :</strong> vérifiez l'adresse racine du portail (sans <code>/api/v2/</code>) et vos droits d'import ; si le portail désactive l'authentification par mot de passe sur l'API, utilisez un jeton OAuth2 avec la case <strong>Bearer Token</strong> cochée.</li>
         </ul>
       </section>
 
