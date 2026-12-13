@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 import shutil
 import tempfile
+
+_logger = logging.getLogger(__name__)
 
 from qgis.PyQt.QtCore import QThread, pyqtSignal
 from qgis.PyQt.QtWidgets import (
@@ -550,8 +553,8 @@ class PublishTab(QWidget):
         if self._gn_tmp_dir:
             try:
                 shutil.rmtree(self._gn_tmp_dir, ignore_errors=True)
-            except Exception:
-                pass
+            except OSError as exc:
+                _logger.debug("Temp GeoNode export dir cleanup failed: %s", exc)
             self._gn_tmp_dir = ""
 
     def cleanup_workers(self) -> None:

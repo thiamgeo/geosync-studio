@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import tempfile
 import time
@@ -17,6 +18,8 @@ from .models import (
 )
 from .postgis_inspector import PostGISInspector, sanitize_identifier
 from .style_engine import PreparedStyle, StyleEngine, StyleHistoryStore, StyleRevision
+
+_logger = logging.getLogger(__name__)
 
 
 class SyncManager:
@@ -73,8 +76,13 @@ class SyncManager:
             return ""
         try:
             self.gs_client.assign_layer_style(workspace, pub_name, "generic")
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug(
+                "Fallback to generic style failed for %s:%s: %s",
+                workspace,
+                pub_name,
+                exc,
+            )
         return err
 
     def _upload_prepared_style(

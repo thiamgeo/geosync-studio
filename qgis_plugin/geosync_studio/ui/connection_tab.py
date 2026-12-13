@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import logging
+
 from qgis.core import QgsProviderRegistry
+
+_logger = logging.getLogger(__name__)
 from qgis.PyQt.QtCore import QTimer, pyqtSignal
 from qgis.PyQt.QtWidgets import (
     QCheckBox,
@@ -417,8 +421,8 @@ class ConnectionTab(QWidget):
                 sig = getattr(md, sig_name, None)
                 if sig is not None:
                     sig.disconnect(self._on_external_pg_connections_changed)
-            except Exception:
-                pass
+            except Exception as exc:
+                _logger.debug("Ignoring provider signal disconnect error for %s: %s", sig_name, exc)
         self._pg_provider_md = None
 
     def _on_external_pg_connections_changed(self, *_args) -> None:

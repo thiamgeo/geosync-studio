@@ -620,8 +620,8 @@ def _make_simple_fallback_symbol_layer(symbol, geom_type: int, source_sl=None):
                 width_val = max(0.1, float(source_sl.width()))
             if str(props.get("line_style", "solid") or "solid").strip().lower() == "dash":
                 dash_pattern = [4.0, 2.0]
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.debug("Fallback symbol property extraction skipped: %s", exc)
 
     g_int = int(geom_type)
     if g_int == 0:
@@ -670,8 +670,8 @@ def _sanitize_symbol_for_sld(symbol, geom_type: int, force_simple: bool = False)
                             if int(sub.type()) == int(geom_type):
                                 replacement = cand.clone()
                                 break
-                        except Exception:
-                            pass
+                        except Exception as exc:
+                            _logger.debug("GeometryGenerator sub-symbol clone skipped: %s", exc)
                 if replacement is None:
                     replacement = _make_simple_fallback_symbol_layer(sub, geom_type, sub_layers[0] if sub_layers else None)
         if replacement is None:

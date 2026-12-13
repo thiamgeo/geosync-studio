@@ -308,8 +308,8 @@ class GeoNodeClient:
                             return True, "Style SLD appliqué"
                         if req_status in ("failed", "error"):
                             return False, str(req_obj.get("log") or req_status)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    _logger.debug("GeoNode style execution poll retry: %s", exc)
                 time.sleep(0.25)
         return True, "Style SLD envoyé"
 
