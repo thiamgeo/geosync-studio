@@ -7,6 +7,7 @@ import logging
 import re
 import time
 from pathlib import Path
+from typing import Callable
 
 import requests
 
@@ -103,6 +104,7 @@ class GeoNodeClient:
         abstract: str = "",
         skip_existing: bool = True,
         poll_timeout_s: float = 0.0,
+        on_progress: Callable[[str], None] | None = None,
     ) -> GeoNodeUploadResult:
         """Upload a GeoPackage/GeoTIFF/vector file and optional SLD to GeoNode v2."""
         t0 = time.monotonic()
@@ -127,6 +129,8 @@ class GeoNodeClient:
         if abstract:
             payload["abstract"] = abstract
 
+        if on_progress:
+            on_progress("upload")
         with src.open("rb") as fh:
             files = [("base_file", (src.name, fh, ctype))]
             if sld_xml:
@@ -170,8 +174,12 @@ class GeoNodeClient:
         resource_pk: int | None = None
 
         if exec_id and poll_timeout_s > 0:
+            if on_progress:
+                on_progress("style")
             deadline = time.monotonic() + float(poll_timeout_s)
             while time.monotonic() < deadline:
+                if on_progress:
+                    on_progress("style")
                 st_resp = self.session.get(
                     f"{self.base_url}/api/v2/executionrequest/{exec_id}/",
                     headers=self._headers(),
@@ -213,17 +221,22 @@ class GeoNodeClient:
                 resource_pk = int(m_pk.group(1))
 
         if status == "processed" and sld_xml and resource_pk is not None and src.suffix.lower() not in (".tif", ".tiff"):
+            if on_progress:
+                on_progress("style")
             style_ok, style_msg = self.upload_style(
                 resource_pk=resource_pk,
                 sld_xml=sld_xml,
                 style_name=src.stem,
                 poll_timeout_s=min(float(poll_timeout_s), 30.0),
+                on_progress=on_progress,
             )
             if style_ok:
                 msg = f"{msg} • style SLD appliqué"
             else:
                 msg = f"{msg} • style SLD non appliqué ({style_msg})"
 
+        if on_progress:
+            on_progress("done")
         return GeoNodeUploadResult(
             layer_name=layer_title,
             status=status,
@@ -239,6 +252,7 @@ class GeoNodeClient:
         sld_xml: str,
         style_name: str = "style",
         poll_timeout_s: float = 30.0,
+        on_progress: Callable[[str], None] | None = None,
     ) -> tuple[bool, str]:
         """Apply/update an SLD style on an existing GeoNode dataset via API v2."""
         if not self.base_url:
@@ -274,8 +288,12 @@ class GeoNodeClient:
         payload = resp.json() if resp.content else {}
         exec_id = str(payload.get("execution_id") or payload.get("id") or "")
         if exec_id and poll_timeout_s > 0:
+            if on_progress:
+                on_progress("style")
             deadline = time.monotonic() + float(poll_timeout_s)
             while time.monotonic() < deadline:
+                if on_progress:
+                    on_progress("style")
                 try:
                     st_resp = self.session.get(
                         f"{self.base_url}/api/v2/executionrequest/{exec_id}/",

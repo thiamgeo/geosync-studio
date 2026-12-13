@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import shutil
 import tempfile
 
-from qgis.PyQt.QtCore import pyqtSignal
+from qgis.PyQt.QtCore import QThread, pyqtSignal
 from qgis.PyQt.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -64,6 +65,66 @@ from .styles import (
 )
 
 
+class _GeoNodeUploadWorker(QThread):
+    """Background worker uploading GeoPackage/GeoTIFF + SLD assets to GeoNode API v2."""
+
+    progress_changed = pyqtSignal(int, str)
+    layer_finished = pyqtSignal(int, int, object)
+    finished_all = pyqtSignal(list, str)
+
+    def __init__(self, config: GeoNodeConfig, jobs: list[dict], parent=None) -> None:
+        super().__init__(parent)
+        self.config = config
+        self.jobs = list(jobs)
+
+    def run(self) -> None:
+        results = []
+        client = GeoNodeClient(self.config)
+        total = max(len(self.jobs), 1)
+        try:
+            for idx, job in enumerate(self.jobs, start=1):
+                if self.isInterruptionRequested():
+                    self.finished_all.emit(results, tr("Envoi GeoNode annulé."))
+                    return
+                base_pct = 30.0 + ((idx - 1) / total) * 69.0
+                span_pct = 69.0 / total
+                title = str(job["title"])
+                poll_ticks = 0
+
+                def _on_phase(phase: str, i=idx, tot=total, nm=title, b=base_pct, sp=span_pct) -> None:
+                    nonlocal poll_ticks
+                    if phase == "upload":
+                        pct = int(b + sp * 0.20)
+                        msg = tr("GeoNode ({idx}/{total}) : envoi de '{name}'...", idx=i, total=tot, name=nm)
+                    elif phase == "processing":
+                        poll_ticks += 1
+                        frac = min(0.80, 0.40 + poll_ticks * 0.03)
+                        pct = int(b + sp * frac)
+                        msg = tr("GeoNode ({idx}/{total}) : traitement de '{name}'...", idx=i, total=tot, name=nm)
+                    elif phase == "style":
+                        pct = int(b + sp * 0.85)
+                        msg = tr("GeoNode ({idx}/{total}) : application du style '{name}'...", idx=i, total=tot, name=nm)
+                    else:
+                        pct = int(b + sp)
+                        msg = tr("GeoNode ({idx}/{total}) : '{name}' terminé.", idx=i, total=tot, name=nm)
+                    self.progress_changed.emit(max(30, min(99, pct)), msg)
+
+                res = client.upload_dataset(
+                    file_path=job["file_path"],
+                    title=title,
+                    sld_xml=job["sld_xml"],
+                    abstract=job["abstract"],
+                    poll_timeout_s=45.0,
+                    on_progress=_on_phase,
+                )
+                results.append(res)
+                self.layer_finished.emit(idx, total, res)
+
+            self.finished_all.emit(results, "")
+        except Exception as exc:
+            self.finished_all.emit(results, str(exc))
+
+
 class PublishTab(QWidget):
     """Handles project publication, fast hash-diff Live Sync, Auto-Sync, and SLD Rollback."""
 
@@ -91,6 +152,8 @@ class PublishTab(QWidget):
         self._last_group_name: str = ""
         self._is_syncing = False
         self._geonode_visible = False
+        self._gn_worker: _GeoNodeUploadWorker | None = None
+        self._gn_tmp_dir: str = ""
 
         self._build_ui()
         self._load_geonode_settings()
@@ -393,6 +456,21 @@ class PublishTab(QWidget):
         gn_btns.addWidget(self.gn_publish_btn, 1)
         gn_l.addLayout(gn_btns)
 
+        self.gn_progress = QProgressBar()
+        self.gn_progress.setRange(0, 100)
+        self.gn_progress.setValue(0)
+        self.gn_progress.setTextVisible(True)
+        self.gn_progress.setFormat("%p%")
+        self.gn_progress.setVisible(False)
+        gn_l.addWidget(self.gn_progress)
+
+        self.gn_progress_lbl = QLabel("")
+        self.gn_progress_lbl.setObjectName("MutedText")
+        self.gn_progress_lbl.setTextFormat(QT_PLAIN_TEXT)
+        self.gn_progress_lbl.setWordWrap(True)
+        self.gn_progress_lbl.setVisible(False)
+        gn_l.addWidget(self.gn_progress_lbl)
+
         self.gn_body_widget.setVisible(False)
         self.geonode_card.body_layout.addWidget(self.gn_body_widget)
         layout.addWidget(self.geonode_card)
@@ -468,8 +546,68 @@ class PublishTab(QWidget):
             self._set_gn_status("error", tr("Erreur"), msg)
         return ok
 
+    def _cleanup_gn_tmp_dir(self) -> None:
+        if self._gn_tmp_dir:
+            try:
+                shutil.rmtree(self._gn_tmp_dir, ignore_errors=True)
+            except Exception:
+                pass
+            self._gn_tmp_dir = ""
+
+    def cleanup_workers(self) -> None:
+        """Stop background GeoNode worker safely on plugin unload."""
+        worker = self._gn_worker
+        if worker is not None:
+            try:
+                if worker.isRunning():
+                    worker.requestInterruption()
+                    worker.wait(5000)
+            except RuntimeError:
+                pass
+            self._gn_worker = None
+        self._cleanup_gn_tmp_dir()
+
+    def _on_gn_progress(self, pct: int, msg: str) -> None:
+        self.gn_progress.setValue(max(0, min(100, int(pct))))
+        self.gn_progress_lbl.setText(msg)
+
+    def _on_gn_layer_finished(self, idx: int, total: int, res) -> None:
+        self._log(
+            f"[GeoNode {idx}/{total}] {res.layer_name} → {res.status} ({res.message})"
+            + (f" — {res.dataset_url}" if res.dataset_url else "")
+        )
+
+    def _on_gn_finished(self, results: list, err_msg: str) -> None:
+        worker = self._gn_worker
+        self._gn_worker = None
+        if worker is not None:
+            worker.deleteLater()
+        self._cleanup_gn_tmp_dir()
+        self.gn_publish_btn.setEnabled(True)
+        self.gn_test_btn.setEnabled(True)
+
+        if err_msg:
+            self._toggle_log(True)
+            self._log(f"ERREUR GeoNode : {err_msg}")
+            self.gn_progress_lbl.setText(tr("Erreur : {exc}", exc=err_msg))
+            self._set_gn_status("error", tr("Erreur"), tr("Erreur : {exc}", exc=err_msg))
+            return
+
+        self.gn_progress.setValue(100)
+        self.gn_progress_lbl.setText(
+            tr("{count} couche(s) publiée(s) sur GeoNode", count=len(results))
+        )
+        self._set_gn_status(
+            "ok",
+            tr("{count} publiée(s)", count=len(results)),
+            tr("{count} publiée(s) sur GeoNode", count=len(results)),
+        )
+
     def publish_to_geonode(self) -> list:
-        """Export selected QGIS layers + SLD and upload them to GeoNode API v2."""
+        """Export selected QGIS layers + SLD and upload them asynchronously to GeoNode API v2."""
+        if self._gn_worker is not None and self._gn_worker.isRunning():
+            return []
+
         cfg = self.get_geonode_config()
         if not cfg.normalized_url():
             self._set_gn_status("error", tr("Erreur"), tr("URL GeoNode requise"))
@@ -482,58 +620,76 @@ class PublishTab(QWidget):
             return []
 
         self.gn_publish_btn.setEnabled(False)
-        self._set_gn_status("neutral", tr("Publication..."))
+        self.gn_test_btn.setEnabled(False)
+        self.gn_progress.setValue(5)
+        self.gn_progress.setVisible(True)
+        self.gn_progress_lbl.setText(tr("Préparation de l'export local..."))
+        self.gn_progress_lbl.setVisible(True)
+        self._set_gn_status("neutral", tr("Export local..."))
+        QApplication.processEvents()
+
+        self._cleanup_gn_tmp_dir()
+        tmp_dir = tempfile.mkdtemp(prefix="geosync_gn_")
+        self._gn_tmp_dir = tmp_dir
         abstract = self.gn_abstract_edit.text().strip()
-        results = []
-        client = GeoNodeClient(cfg)
+        total = max(len(layers), 1)
+        jobs: list[dict] = []
 
         try:
-            with tempfile.TemporaryDirectory(prefix="geosync_gn_") as tmp_dir:
-                for idx, lyr in enumerate(layers, start=1):
-                    pub = sanitize_identifier(lyr.published_name or lyr.name)
-                    sld_xml = ""
-                    if lyr.source_type == "raster":
-                        upload_path = lyr.local_path
-                    else:
-                        upload_path = qgis_adapter.export_layer_to_geopackage(
-                            lyr.layer_id, tmp_dir, pub
-                        )
-                        raw_sld, sld_ver = qgis_adapter.export_layer_sld(lyr.layer_id)
-                        if raw_sld:
-                            sld_xml = self.style_engine.prepare_sld(
-                                raw_sld_xml=raw_sld,
-                                published_name=pub,
-                                sld_version=sld_ver,
-                                layer_opacity=lyr.opacity,
-                                layer_attributes=qgis_adapter.get_layer_field_names(lyr.layer_id),
-                            ).sld_xml
+            for idx, lyr in enumerate(layers, start=1):
+                self.gn_progress_lbl.setText(
+                    tr("Export local ({idx}/{total}) : {name}...", idx=idx, total=total, name=lyr.name)
+                )
+                self.gn_progress.setValue(int(5 + (idx - 0.5) / total * 25))
+                QApplication.processEvents()
 
-                    res = client.upload_dataset(
-                        file_path=upload_path,
-                        title=lyr.name,
-                        sld_xml=sld_xml,
-                        abstract=abstract,
-                        poll_timeout_s=45.0,
+                pub = sanitize_identifier(lyr.published_name or lyr.name)
+                sld_xml = ""
+                if lyr.source_type == "raster":
+                    upload_path = lyr.local_path
+                else:
+                    upload_path = qgis_adapter.export_layer_to_geopackage(
+                        lyr.layer_id, tmp_dir, pub
                     )
-                    results.append(res)
-                    self._log(
-                        f"[GeoNode {idx}/{len(layers)}] {lyr.name} → {res.status} ({res.message})"
-                        + (f" — {res.dataset_url}" if res.dataset_url else "")
-                    )
+                    raw_sld, sld_ver = qgis_adapter.export_layer_sld(lyr.layer_id)
+                    if raw_sld:
+                        sld_xml = self.style_engine.prepare_sld(
+                            raw_sld_xml=raw_sld,
+                            published_name=pub,
+                            sld_version=sld_ver,
+                            layer_opacity=lyr.opacity,
+                            layer_attributes=qgis_adapter.get_layer_field_names(lyr.layer_id),
+                        ).sld_xml
 
-            self._set_gn_status(
-                "ok",
-                tr("{count} publiée(s)", count=len(results)),
-                tr("{count} publiée(s) sur GeoNode", count=len(results)),
-            )
-            return results
+                jobs.append(
+                    {
+                        "file_path": upload_path,
+                        "title": lyr.name,
+                        "sld_xml": sld_xml,
+                        "abstract": abstract,
+                    }
+                )
         except Exception as exc:
+            self._cleanup_gn_tmp_dir()
+            self.gn_publish_btn.setEnabled(True)
+            self.gn_test_btn.setEnabled(True)
+            self.gn_progress_lbl.setText(tr("Erreur : {exc}", exc=exc))
             self._toggle_log(True)
             self._log(f"ERREUR GeoNode : {exc}")
             self._set_gn_status("error", tr("Erreur"), tr("Erreur : {exc}", exc=exc))
-            return results
-        finally:
-            self.gn_publish_btn.setEnabled(True)
+            return []
+
+        self.gn_progress.setValue(30)
+        self.gn_progress_lbl.setText(tr("Envoi vers GeoNode en arrière-plan..."))
+        self._set_gn_status("neutral", tr("Publication..."))
+
+        worker = _GeoNodeUploadWorker(cfg, jobs, parent=self)
+        self._gn_worker = worker
+        worker.progress_changed.connect(self._on_gn_progress)
+        worker.layer_finished.connect(self._on_gn_layer_finished)
+        worker.finished_all.connect(self._on_gn_finished)
+        worker.start()
+        return []
 
     def _toggle_log(self, force_visible: bool | None = None) -> None:
         self._log_visible = (not self._log_visible) if force_visible is None else force_visible

@@ -108,7 +108,9 @@ class GeoSyncStudioPlugin:
 
         if self.dock is not None:
             try:
+                self.dock.shutdown_workers()
                 self.dock.publish_tab.stop_auto_sync()
+                self.dock.publish_tab.cleanup_workers()
                 self.dock.webgis_tab.shutdown()
             except RuntimeError:
                 pass

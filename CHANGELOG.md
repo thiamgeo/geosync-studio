@@ -4,6 +4,28 @@ Toutes les évolutions notables de **GeoSync Studio** sont documentées dans ce 
 
 ---
 
+## [1.0.3] — 2026-12-13
+
+### Ajouté
+- **Publication GeoNode API v2 asynchrone (`QThread`) :** barre de progression en pourcentage en temps réel (export local, envoi, traitement serveur, style SLD) sans bloquer l'interface de QGIS.
+- **Notification de mise à jour intégrée :** bannière discrète dans le panneau lorsqu'une nouvelle version est publiée, avec bouton direct vers le gestionnaire d'extensions QGIS.
+- **Rendu WebGIS multi-passes pour lignes catégorisées :** prise en charge des doubles bordures sur les couches linéaires multi-classes.
+
+### Corrigé
+- **Symbologie `Routes` / `GeometryGenerator` (WebGIS, GeoServer et GeoNode) :** résolution insensible à la casse/aux accents des champs (`FONCTION` -> `fonction`), extraction du `subSymbol` des couches `GeometryGenerator` (`Digues`), repli SLD via couche mémoire temporaire et envoi SLD en 2 étapes (`resource_style_upload`, MIME `application/xml`) après import GeoPackage dans GeoNode 4.
+- **Prévisualisation GeoServer WMS :** alignement automatique des `<ogc:PropertyName>` SLD sur les colonnes réelles publiées et test `GetMap` post-publication avec repli sur `generic` si GeoServer rejette le style.
+- **Connexions PostGIS QGIS :** enregistrement automatique de la base testée en `QSettings` pur sans appel à `browserModel.reload()`, éliminant le crash `0xc0000374` sous Windows.
+- **Documentation mobile :** correction du débordement des captures et tableaux sur smartphone avec visionneuse plein écran au clic/tap.
+
+---
+
+## [1.0.2] — 2026-12-09
+
+### Ajouté & Corrigé
+- Symbologie WebGIS fidèle QGIS (motifs natifs, marqueurs HiDPI, styles par règles et thèmes de carte), normalisation SLD des hachures/motifs GeoServer, aperçu HTTP Wi-Fi exact et documentation ReadTheDocs sans emojis.
+
+---
+
 ## [1.0.1] — 2026-12-07
 
 ### Corrigé

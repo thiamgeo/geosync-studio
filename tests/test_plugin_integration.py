@@ -1001,6 +1001,85 @@ class TestPluginIntegration(unittest.TestCase):
         finally:
             QgsProject.instance().removeMapLayer(vl.id())
 
+    def test_geonode_worker_progress_and_update_notifier_banner(self) -> None:
+        """GeoNode upload worker must report % progress off-thread and update banner must show newer releases."""
+        if not (QGIS_PLUGINS_DIR / "geosync_studio" / "__init__.py").is_file():
+            self.skipTest("Plugin not present in QGIS plugins folder")
+
+        import os
+        from unittest.mock import patch
+        from qgis.PyQt.QtWidgets import QMainWindow
+        import geosync_studio
+        from geosync_core.models import GeoNodeConfig, GeoNodeUploadResult
+        from geosync_studio.ui.main_dock import _is_newer_version
+        from geosync_studio.ui.publish_tab import _GeoNodeUploadWorker
+
+        self.assertTrue(_is_newer_version("1.0.4", "1.0.3"))
+        self.assertFalse(_is_newer_version("1.0.3", "1.0.3"))
+        self.assertFalse(_is_newer_version("1.0.2", "1.0.3"))
+
+        prev_skip = os.environ.get("GEOSYNC_SKIP_UPDATE_CHECK")
+        os.environ["GEOSYNC_SKIP_UPDATE_CHECK"] = "1"
+        main_win = QMainWindow()
+        iface = _FakeIface(main_win)
+        plugin = geosync_studio.classFactory(iface)
+        plugin.initGui()
+        try:
+            dock = plugin.dock
+            self.assertFalse(dock.update_banner.isVisibleTo(dock))
+            dock._show_update_banner("1.0.4")
+            self.assertTrue(dock.update_banner.isVisibleTo(dock))
+            self.assertIn("1.0.4", dock.update_banner_lbl.text())
+            dock._dismiss_update_banner()
+            self.assertFalse(dock.update_banner.isVisibleTo(dock))
+
+            pt = dock.publish_tab
+            self.assertEqual(pt.gn_progress.format(), "%p%")
+
+            events: list[tuple[int, str]] = []
+            done_payload: list[tuple[list, str]] = []
+
+            def fake_upload(self_client, file_path, title="", sld_xml="", abstract="", poll_timeout_s=0.0, on_progress=None, **_kw):
+                for ph in ("upload", "processing", "style", "done"):
+                    if on_progress:
+                        on_progress(ph)
+                return GeoNodeUploadResult(
+                    layer_name=title,
+                    status="processed",
+                    execution_id="exec_1",
+                    dataset_url="https://geonode.example.org/datasets/9",
+                    message="OK",
+                )
+
+            with tempfile.TemporaryDirectory() as td:
+                gpkg = Path(td) / "routes.gpkg"
+                gpkg.write_bytes(b"gpkg")
+                cfg = GeoNodeConfig(url="https://geonode.example.org", api_token="tok")
+                worker = _GeoNodeUploadWorker(
+                    cfg,
+                    [{"file_path": str(gpkg), "title": "Routes", "sld_xml": "<sld/>", "abstract": ""}],
+                )
+                worker.progress_changed.connect(lambda pct, msg: events.append((pct, msg)))
+                worker.finished_all.connect(lambda res, err: done_payload.append((res, err)))
+                with patch("geosync_core.geonode_client.GeoNodeClient.upload_dataset", new=fake_upload):
+                    worker.start()
+                    self.assertTrue(worker.wait(5000))
+                from qgis.PyQt.QtWidgets import QApplication
+                QApplication.processEvents()
+
+            self.assertTrue(events)
+            self.assertEqual([pct for pct, _ in events][-1], 99)
+            self.assertEqual(len(done_payload), 1)
+            self.assertEqual(len(done_payload[0][0]), 1)
+            self.assertEqual(done_payload[0][1], "")
+        finally:
+            if prev_skip is None:
+                os.environ.pop("GEOSYNC_SKIP_UPDATE_CHECK", None)
+            else:
+                os.environ["GEOSYNC_SKIP_UPDATE_CHECK"] = prev_skip
+            plugin.unload()
+            main_win.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+import logging
+import os
+import re
+import time
+import xml.etree.ElementTree as ET  # nosec B405
 from pathlib import Path
 
-from qgis.PyQt.QtCore import QObject, QUrl, pyqtSignal
+import requests
+from qgis.PyQt.QtCore import QObject, QSettings, QThread, QTimer, QUrl, pyqtSignal
 from qgis.PyQt.QtGui import QDesktopServices, QPixmap
 from qgis.PyQt.QtWidgets import (
     QDialog,
@@ -37,6 +43,50 @@ from .styles import (
     load_svg_icon,
 )
 from .webgis_tab import WebGISTab
+
+
+_logger = logging.getLogger(__name__)
+
+
+def _parse_version_tuple(ver: str) -> tuple[int, ...]:
+    """Parse semantic version text (e.g. '1.0.3') into a comparable int tuple."""
+    nums = [int(p) for p in re.findall(r"\d+", str(ver or ""))]
+    return tuple(nums) if nums else (0,)
+
+
+def _is_newer_version(remote: str, local: str) -> bool:
+    """Return True strictly when remote version tuple > local version tuple."""
+    r_tup = _parse_version_tuple(remote)
+    l_tup = _parse_version_tuple(local)
+    max_len = max(len(r_tup), len(l_tup))
+    r_pad = r_tup + (0,) * (max_len - len(r_tup))
+    l_pad = l_tup + (0,) * (max_len - len(l_tup))
+    return r_pad > l_pad
+
+
+class _UpdateCheckWorker(QThread):
+    """Silent background check against GeoSync Studio plugins.xml for newer versions."""
+
+    latest_version_found = pyqtSignal(str)
+    UPDATE_XML_URL = "https://thiamgeo.github.io/geosync-studio/plugins.xml"
+
+    def run(self) -> None:
+        try:
+            resp = requests.get(self.UPDATE_XML_URL, timeout=4)
+            if not resp.ok:
+                return
+            xml_text = resp.text or ""
+            upper_head = xml_text[:2048].upper()
+            if "<!DOCTYPE" in upper_head or "<!ENTITY" in upper_head:
+                return
+            root = ET.fromstring(xml_text)  # nosec B314
+            for elem in root.iter("pyqgis_plugin"):
+                ver = str(elem.attrib.get("version") or elem.findtext("version") or "").strip()
+                if ver:
+                    self.latest_version_found.emit(ver)
+                    return
+        except Exception as exc:
+            _logger.debug("Silent update check skipped: %s", exc)
 
 
 class _StepperTabsAdapter(QObject):
@@ -81,7 +131,7 @@ class _StepperTabsAdapter(QObject):
 
 
 def _read_plugin_version() -> str:
-    """Read current plugin version string from metadata.txt (fallback 1.0.2)."""
+    """Read current plugin version string from metadata.txt (fallback 1.0.3)."""
     meta_path = Path(__file__).resolve().parent.parent / "metadata.txt"
     try:
         for line in meta_path.read_text(encoding="utf-8").splitlines():
@@ -91,7 +141,7 @@ def _read_plugin_version() -> str:
                     return ver
     except OSError:
         pass
-    return "1.0.2"
+    return "1.0.3"
 
 
 class GeoSyncDockWidget(QDockWidget):
@@ -99,11 +149,14 @@ class GeoSyncDockWidget(QDockWidget):
 
     _STEP_KEYS = ["1. Connexion", "2. Couches", "3. Publier", "4. WebGIS"]
     DOCS_URL = "https://thiamgeo.github.io/geosync-studio/"
+    QGIS_REPO_URL = "https://plugins.qgis.org/plugins/geosync_studio/"
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("GeoSync Studio", parent)
         self.setObjectName("GeoSyncStudioDock")
         self._guides_collapsed = False
+        self._update_worker: _UpdateCheckWorker | None = None
+        self._update_dismissed = False
 
         root = QWidget()
         root.setObjectName("GeoSyncRoot")
@@ -198,6 +251,42 @@ class GeoSyncDockWidget(QDockWidget):
         hw_layout.addWidget(stepper_bar)
         main_layout.addWidget(header_wrap, 0)
 
+        # Compact non-intrusive update banner (hidden unless newer release detected)
+        self.update_banner = QFrame()
+        self.update_banner.setObjectName("UpdateBanner")
+        self.update_banner.setStyleSheet(
+            "#UpdateBanner { background-color: #EFF6FF; border-bottom: 1px solid #BFDBFE; }"
+        )
+        ub_lay = QHBoxLayout(self.update_banner)
+        ub_lay.setContentsMargins(10, 5, 10, 5)
+        ub_lay.setSpacing(6)
+
+        self.update_banner_lbl = QLabel("")
+        self.update_banner_lbl.setTextFormat(QT_PLAIN_TEXT)
+        self.update_banner_lbl.setStyleSheet(
+            f"font-family: {UI_FONT_FAMILY}; font-size: 11.5px; font-weight: 600; color: #1E3A8A;"
+        )
+        ub_lay.addWidget(self.update_banner_lbl, 1)
+
+        self.update_now_btn = QPushButton(tr("Mettre à jour"))
+        self.update_now_btn.setObjectName("PrimaryBtn")
+        self.update_now_btn.setFocusPolicy(QT_NO_FOCUS)
+        self.update_now_btn.setCursor(QT_POINTING_HAND)
+        self.update_now_btn.clicked.connect(lambda _chk=False: self._open_plugin_manager_for_update())
+        ub_lay.addWidget(self.update_now_btn, 0)
+
+        self.update_dismiss_btn = QPushButton("×")
+        self.update_dismiss_btn.setObjectName("GhostBtn")
+        self.update_dismiss_btn.setFixedWidth(24)
+        self.update_dismiss_btn.setFocusPolicy(QT_NO_FOCUS)
+        self.update_dismiss_btn.setCursor(QT_POINTING_HAND)
+        self.update_dismiss_btn.setToolTip(tr("Ignorer pour cette session"))
+        self.update_dismiss_btn.clicked.connect(lambda _chk=False: self._dismiss_update_banner())
+        ub_lay.addWidget(self.update_dismiss_btn, 0)
+
+        self.update_banner.setVisible(False)
+        main_layout.addWidget(self.update_banner, 0)
+
         # 2. Step content stack
         self.stack = QStackedWidget()
         self.connection_tab = ConnectionTab()
@@ -270,6 +359,75 @@ class GeoSyncDockWidget(QDockWidget):
 
         self._mark_step_done(1, len(self.layers_tab.get_selected_layers()) > 0)
         self._sync_footer(0)
+        self._schedule_update_check()
+
+    def _schedule_update_check(self) -> None:
+        if os.environ.get("GEOSYNC_SKIP_UPDATE_CHECK") == "1":
+            return
+        local_ver = _read_plugin_version()
+        cached_ver = str(QSettings().value("GeoSyncStudio/latest_known_version", "") or "").strip()
+        if cached_ver and _is_newer_version(cached_ver, local_ver):
+            self._show_update_banner(cached_ver)
+        QTimer.singleShot(2500, self._maybe_start_update_check)
+
+    def _maybe_start_update_check(self) -> None:
+        try:
+            _ = self.update_banner.isVisible()
+        except RuntimeError:
+            return
+        if os.environ.get("GEOSYNC_SKIP_UPDATE_CHECK") == "1":
+            return
+        settings = QSettings()
+        last_ts = float(settings.value("GeoSyncStudio/last_update_check_ts", 0) or 0)
+        if time.time() - last_ts < 43200:
+            return
+        if self._update_worker is not None and self._update_worker.isRunning():
+            return
+        settings.setValue("GeoSyncStudio/last_update_check_ts", int(time.time()))
+        worker = _UpdateCheckWorker(parent=self)
+        self._update_worker = worker
+        worker.latest_version_found.connect(self._on_remote_version_found)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+
+    def _on_remote_version_found(self, remote_ver: str) -> None:
+        QSettings().setValue("GeoSyncStudio/latest_known_version", remote_ver)
+        if _is_newer_version(remote_ver, _read_plugin_version()):
+            self._show_update_banner(remote_ver)
+
+    def _show_update_banner(self, remote_ver: str) -> None:
+        if self._update_dismissed:
+            return
+        self.update_banner_lbl.setText(tr("Mise à jour v{ver} disponible", ver=remote_ver))
+        self.update_banner.setVisible(True)
+
+    def _dismiss_update_banner(self) -> None:
+        self._update_dismissed = True
+        self.update_banner.setVisible(False)
+
+    def _open_plugin_manager_for_update(self) -> None:
+        try:
+            import pyplugin_installer
+
+            installer = pyplugin_installer.instance()
+            if installer is not None and hasattr(installer, "showPluginManagerWhenReady"):
+                installer.showPluginManagerWhenReady()
+                return
+        except Exception as exc:
+            _logger.debug("Fallback to QGIS repository URL for update: %s", exc)
+        QDesktopServices.openUrl(QUrl(self.QGIS_REPO_URL))
+
+    def shutdown_workers(self) -> None:
+        """Stop background update check worker safely on plugin unload."""
+        worker = self._update_worker
+        if worker is not None:
+            try:
+                if worker.isRunning():
+                    worker.requestInterruption()
+                    worker.wait(2000)
+            except RuntimeError:
+                pass
+            self._update_worker = None
 
     def _open_profile_menu(self) -> None:
         menu = QMenu(self)
