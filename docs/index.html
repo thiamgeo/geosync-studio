@@ -65,8 +65,9 @@
           <a href="#presentation">Accueil</a> / GeoSync Studio pour QGIS
         </div>
         <div class="top-actions">
+          <a href="https://plugins.qgis.org/plugins/geosync_studio/" target="_blank" rel="noopener noreferrer">Catalogue QGIS</a>
           <a href="https://github.com/thiamgeo/geosync-studio" target="_blank" rel="noopener noreferrer">Dépôt GitHub</a>
-          <a href="https://github.com/thiamgeo/geosync-studio/releases/latest" target="_blank" rel="noopener noreferrer">Téléchargements</a>
+          <a href="https://github.com/thiamgeo/geosync-studio/releases/latest" target="_blank" rel="noopener noreferrer">Releases</a>
         </div>
       </div>
 
@@ -92,12 +93,7 @@
 
         <h2>Sommaire</h2>
         <ul class="toc-list">
-          <li><a href="#installation">Installation dans QGIS</a>
-            <ul>
-              <li><a href="#installation">Gestionnaire d'extensions QGIS</a></li>
-              <li><a href="#installation">Dépôt XML (plugins.xml)</a></li>
-            </ul>
-          </li>
+          <li><a href="#installation">Installation dans QGIS</a></li>
           <li><a href="#demarrage-rapide">Tutoriel de démarrage rapide</a></li>
           <li><a href="#etape-connexion">1. Connexion GeoServer et PostGIS</a></li>
           <li><a href="#etape-couches">2. Couches et santé du projet</a></li>
@@ -117,30 +113,17 @@
       <section class="doc-section" id="installation">
         <h2>Installation dans QGIS</h2>
         <p>
-          Prérequis : <strong>QGIS 3.28 ou supérieur</strong> (compatible QGIS 4 / Qt6). Les modules Python requis sont empaquetés
-          dans l'archive de l'extension.
+          <strong>GeoSync Studio v1.0.2</strong> est officiellement publié dans le
+          <a href="https://plugins.qgis.org/plugins/geosync_studio/" target="_blank" rel="noopener noreferrer">dépôt des extensions QGIS</a>
+          (QGIS 3.28 à 4.x, Qt5 et Qt6). Les modules Python requis sont empaquetés : l'installation se fait directement par recherche dans QGIS,
+          sans copier de lien externe ni télécharger de fichier ZIP.
         </p>
 
-        <h3>Option 1 — Depuis le gestionnaire d'extensions QGIS</h3>
         <ol>
           <li>Dans QGIS, ouvrez <strong>Extensions &rarr; Installer/Gérer les extensions...</strong>.</li>
-          <li>Dans l'onglet <strong>Toutes</strong>, saisissez <code>GeoSync Studio</code> dans le champ de recherche.</li>
+          <li>Dans l'onglet <strong>Toutes</strong>, recherchez <code>geosync</code> (ou <code>GeoSync Studio</code>).</li>
           <li>Sélectionnez <strong>GeoSync Studio</strong> puis cliquez sur <strong>Installer l'extension</strong>.</li>
         </ol>
-
-        <div class="admonition note">
-          <p class="admonition-title">Dépôt XML direct (activer la recherche GeoSync Studio dès maintenant)</p>
-          <div class="admonition-body">
-            <p>
-              Si l'extension n'apparaît pas encore dans le catalogue officiel QGIS, ajoutez une seule fois l'URL suivante dans
-              <strong>Extensions &rarr; Paramètres &rarr; Dépôts d'extensions &rarr; Ajouter...</strong> pour activer la recherche directe et les mises à jour automatiques :
-            </p>
-            <div class="repo-copy-box">
-              <code id="repo-xml-url">https://thiamgeo.github.io/geosync-studio/plugins.xml</code>
-              <button type="button" class="copy-btn" id="copy-repo-xml-btn">Copier l'URL</button>
-            </div>
-          </div>
-        </div>
 
         <div class="figure cf-shot">
           <img src="screenshots/install_step1_menu.png" alt="Menu QGIS Extensions puis Installer/Gérer les extensions" />
@@ -148,37 +131,8 @@
         </div>
 
         <div class="figure cf-shot">
-          <img src="screenshots/install_step2_settings_add_repo.png" alt="Onglet Paramètres puis bouton Ajouter dans QGIS" />
-          <div class="figcaption">Étape 2 — Aller dans <code>Paramètres</code> (1) puis cliquer sur <code>Ajouter...</code> (2).</div>
-        </div>
-
-        <div class="figure cf-shot">
-          <img src="screenshots/install_step3_add_xml_repo.png" alt="Saisie du nom GeoSync Studio et de l'URL plugins.xml dans QGIS" />
-          <div class="figcaption">Étape 3 — Saisir le nom <code>GeoSync Studio</code> (1), coller l'URL <code>https://thiamgeo.github.io/geosync-studio/plugins.xml</code> (2) et valider par <code>OK</code> (3).</div>
-        </div>
-
-        <div class="figure cf-shot">
-          <img src="screenshots/install_step4_search_install.png" alt="Recherche de GeoSync Studio dans l'onglet Toutes et installation" />
-          <div class="figcaption">Étape 4 — Ouvrir l'onglet <code>Toutes</code> (1), rechercher <code>GeoSync Studio</code> (2), sélectionner l'extension (3) et cliquer sur <code>Installer l'extension</code> (4).</div>
-        </div>
-
-        <h3>Option 2 — Installation manuelle depuis un fichier ZIP</h3>
-        <ol>
-          <li>Téléchargez <code>geosync_studio.zip</code> depuis la page des
-            <a href="https://github.com/thiamgeo/geosync-studio/releases/latest" target="_blank" rel="noopener noreferrer">Releases GitHub</a>.
-          </li>
-          <li>Dans QGIS, ouvrez <strong>Extensions &rarr; Installer/Gérer les extensions... &rarr; Installer depuis un ZIP</strong>.</li>
-          <li>Sélectionnez <code>geosync_studio.zip</code> et cliquez sur <strong>Installer l'extension</strong>.</li>
-        </ol>
-
-        <div class="figure cf-shot">
-          <img src="screenshots/install_zip_step1_github_release.png" alt="Téléchargement de geosync_studio.zip depuis GitHub Releases" />
-          <div class="figcaption">Option ZIP (1/2) — Télécharger <code>geosync_studio.zip</code> depuis les Releases GitHub.</div>
-        </div>
-
-        <div class="figure cf-shot">
-          <img src="screenshots/install_zip_step2_qgis_zip.png" alt="Onglet Installer depuis un ZIP dans QGIS avec geosync_studio.zip sélectionné" />
-          <div class="figcaption">Option ZIP (2/2) — Ouvrir <code>Installer depuis un ZIP</code> (1), choisir <code>geosync_studio.zip</code> (2) et cliquer sur <code>Installer l'extension</code> (3).</div>
+          <img src="screenshots/install_step2_search_install.png" alt="Recherche de GeoSync Studio dans l'onglet Toutes et installation directe" />
+          <div class="figcaption">Étape 2 — Ouvrir l'onglet <code>Toutes</code> (1), rechercher <code>geosync</code> (2), sélectionner <code>GeoSync Studio</code> (3) et cliquer sur <code>Installer l'extension</code> (4).</div>
         </div>
       </section>
 
@@ -403,7 +357,7 @@
         <h2>Architecture &amp; Tests</h2>
         <p>
           Le dépôt sépare le moteur Python indépendant (<code>geosync_core</code>, testable sans interface graphique) de l'interface PyQGIS
-          (<code>qgis_plugin/geosync_studio</code>). Une suite de 56 tests unitaires et d'intégration ainsi qu'un workflow GitHub Actions
+          (<code>qgis_plugin/geosync_studio</code>). Une suite de 63 tests unitaires et d'intégration ainsi qu'un workflow GitHub Actions
           vérifient chaque module (REST GeoServer, REST GeoNode API v2, Cloudflare Pages Direct Upload + BLAKE3, générateur SLD,
           constructeur WebGIS, serveur HTTP/SSE et chargement dans QGIS).
         </p>
@@ -417,6 +371,7 @@
         <h2>Auteur &amp; Licence</h2>
         <ul>
           <li><strong>Auteur :</strong> Cheikh THIAM (<a href="mailto:thiam.cheikhh01@gmail.com">thiam.cheikhh01@gmail.com</a>)</li>
+          <li><strong>Catalogue officiel QGIS :</strong> <a href="https://plugins.qgis.org/plugins/geosync_studio/" target="_blank" rel="noopener noreferrer">plugins.qgis.org/plugins/geosync_studio</a></li>
           <li><strong>Dépôt GitHub :</strong> <a href="https://github.com/thiamgeo/geosync-studio" target="_blank" rel="noopener noreferrer">github.com/thiamgeo/geosync-studio</a></li>
           <li><strong>Licence :</strong> GNU General Public License v3.0 (GPLv3)</li>
         </ul>

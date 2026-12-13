@@ -79,21 +79,4 @@
   };
   window.addEventListener("scroll", updateActive, { passive: true });
   updateActive();
-
-  // Copy XML repo URL helper
-  const copyBtn = document.getElementById("copy-repo-xml-btn");
-  const repoUrlEl = document.getElementById("repo-xml-url");
-  if (copyBtn && repoUrlEl) {
-    copyBtn.addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(repoUrlEl.textContent.trim());
-        copyBtn.textContent = "Copié";
-        setTimeout(() => {
-          copyBtn.textContent = "Copier l'URL";
-        }, 1800);
-      } catch (_e) {
-        copyBtn.textContent = "Copié";
-      }
-    });
-  }
 })();
