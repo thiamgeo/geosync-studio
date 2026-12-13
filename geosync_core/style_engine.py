@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import re
+import unicodedata
 import uuid
 import zipfile
 from dataclasses import dataclass, field
@@ -34,6 +35,12 @@ ET.register_namespace("xlink", _NS_XLINK)
 _PARAM_PATTERN = re.compile(
     r"param\(\s*([a-zA-Z0-9_-]+)\s*\)(?:\s+([^\s\"';<>]+))?"
 )
+
+
+def _fold_name(name: str) -> str:
+    """Case- and accent-insensitive key used to match SLD property names to real columns."""
+    decomposed = unicodedata.normalize("NFKD", name or "")
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).casefold()
 
 
 @dataclass
@@ -514,6 +521,42 @@ class StyleEngine:
             if cleaned:
                 elem.text = " ".join(cleaned)
 
+    def _align_property_names(self, root: ET.Element, attribute_names: list[str]) -> list[str]:
+        """Rewrite SLD PropertyName values to the exact column names published in GeoServer.
+
+        GeoServer matches attribute names case-sensitively, whereas QGIS field names
+        (e.g. "NOM", "Région") often differ from PostGIS columns ("nom", "région").
+        """
+        warnings: list[str] = []
+        if not attribute_names:
+            return warnings
+
+        exact = set(attribute_names)
+        by_casefold: dict[str, list[str]] = {}
+        by_folded: dict[str, list[str]] = {}
+        for name in attribute_names:
+            by_casefold.setdefault(name.casefold(), []).append(name)
+            by_folded.setdefault(_fold_name(name), []).append(name)
+
+        reported: set[str] = set()
+        for elem in root.iter():
+            if self._local_tag(elem.tag) != "PropertyName" or not elem.text:
+                continue
+            raw = elem.text.strip()
+            if not raw or any(ch in raw for ch in "@/(:"):
+                continue
+            if raw in exact:
+                continue
+            candidates = by_casefold.get(raw.casefold(), [])
+            if len(candidates) != 1:
+                candidates = by_folded.get(_fold_name(raw), [])
+            if len(candidates) == 1:
+                elem.text = candidates[0]
+            elif raw not in reported:
+                reported.add(raw)
+                warnings.append(f"Attribut SLD '{raw}' introuvable dans la couche")
+        return warnings
+
     def prepare_sld(
         self,
         raw_sld_xml: str,
@@ -521,6 +564,7 @@ class StyleEngine:
         sld_version: str = "1.1.0",
         layer_opacity: float = 1.0,
         svg_search_paths: list[str] | None = None,
+        layer_attributes: list[str] | None = None,
     ) -> PreparedStyle:
         """Normalize SLD XML, embed local parametric SVGs, apply opacity, and compute hash."""
         style_name = f"{sanitize_identifier(published_name)}_style"
@@ -615,6 +659,8 @@ class StyleEngine:
         # Normalize QGIS WellKnownName hatches, brushes & custom shapes for GeoServer SLD
         self._normalize_geoserver_marks(root, svg_assets, used_names)
         self._sanitize_sld_strokes(root)
+        if layer_attributes:
+            warnings.extend(self._align_property_names(root, list(layer_attributes)))
 
         # Apply global layer opacity if < 1.0 and clean GeoServer label deduplication options
         self._apply_layer_opacity(root, layer_opacity)

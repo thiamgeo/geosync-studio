@@ -36,6 +36,46 @@ class SyncManager:
         self.history_store = history_store
         self.on_sync_event = on_sync_event
         self._sync_version = 0
+        self._attr_cache: dict[tuple[str, str], list[str]] = {}
+
+    def _layer_attributes(
+        self,
+        workspace: str,
+        pub_name: str,
+        refresh: bool = False,
+    ) -> list[str]:
+        """Real attribute names published in GeoServer (cached); [] when unavailable."""
+        key = (workspace, pub_name)
+        if not refresh and key in self._attr_cache:
+            return self._attr_cache[key]
+        attrs: list[str] = []
+        try:
+            info = self.gs_client.get_featuretype_info(workspace, pub_name)
+            if isinstance(info, dict):
+                raw_attrs = info.get("attributes") or []
+                if isinstance(raw_attrs, (list, tuple)):
+                    attrs = [str(a) for a in raw_attrs]
+        except Exception:
+            attrs = []
+        self._attr_cache[key] = attrs
+        return attrs
+
+    def _validate_style_or_fallback(self, workspace: str, pub_name: str) -> str:
+        """Check that WMS can render the layer; on failure switch to the generic style.
+
+        Returns the GeoServer error message, or "" when the layer renders correctly.
+        """
+        try:
+            err = self.gs_client.check_layer_renders(workspace, pub_name)
+        except Exception:
+            return ""
+        if not isinstance(err, str) or not err:
+            return ""
+        try:
+            self.gs_client.assign_layer_style(workspace, pub_name, "generic")
+        except Exception:
+            pass
+        return err
 
     def _upload_prepared_style(
         self,
@@ -192,6 +232,9 @@ class SyncManager:
                                 sld_version=layer.sld_version,
                                 layer_opacity=layer.opacity,
                                 svg_search_paths=svg_search_paths,
+                                layer_attributes=self._layer_attributes(
+                                    workspace, pub_name, refresh=True
+                                ),
                             )
                             style_name = self._upload_prepared_style(workspace, pub_name, prepared)
                             layer.style_hash = prepared.style_hash
@@ -204,6 +247,13 @@ class SyncManager:
                                     note="Publication",
                                 )
                             self.gs_client.truncate_gwc_layer(workspace, pub_name)
+                            render_err = self._validate_style_or_fallback(workspace, pub_name)
+                            if render_err:
+                                style_name = "generic"
+                                extra_msg = (
+                                    "Donnée publiée, mais le style SLD est refusé par GeoServer "
+                                    f"({render_err}) ; style par défaut appliqué."
+                                )
                         except Exception as style_exc:
                             style_name = ""
                             extra_msg = f"Donnée publiée, mais style SLD ignoré ({style_exc})"
@@ -304,6 +354,7 @@ class SyncManager:
                     sld_version=layer.sld_version,
                     layer_opacity=layer.opacity,
                     svg_search_paths=svg_search_paths,
+                    layer_attributes=self._layer_attributes(workspace, pub_name),
                 )
                 prev_hash = ""
                 if last_hashes and pub_name in last_hashes:
@@ -326,6 +377,11 @@ class SyncManager:
                 if self.gs_client.truncate_gwc_layer(workspace, pub_name):
                     gwc_purged.append(pub_name)
                 updated_styles.append(pub_name)
+                render_err = self._validate_style_or_fallback(workspace, pub_name)
+                if render_err:
+                    errors[pub_name] = (
+                        f"Style refusé par GeoServer ({render_err}) ; style par défaut appliqué."
+                    )
             except Exception as exc:
                 errors[pub_name] = str(exc)
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import os
 import re
 from typing import Any
@@ -407,6 +408,87 @@ class GeoServerClient:
             json_body=body,
         )
         return "created"
+
+    def get_featuretype_info(self, workspace: str, layer_name: str) -> dict[str, Any]:
+        """Return real attribute names and lat/lon bbox of a published vector layer ({} if unknown)."""
+        resp = self._request(
+            "GET",
+            f"workspaces/{quote(workspace)}/featuretypes/{quote(layer_name)}.json",
+            allow_404=True,
+        )
+        if resp.status_code == 404:
+            return {}
+        payload = self._safe_json(resp)
+        ft = payload.get("featureType")
+        if not isinstance(ft, dict):
+            return {}
+
+        attrs_obj = ft.get("attributes")
+        raw_attrs: Any = []
+        if isinstance(attrs_obj, dict):
+            raw_attrs = attrs_obj.get("attribute", [])
+        if isinstance(raw_attrs, dict):
+            raw_attrs = [raw_attrs]
+        attributes = [
+            str(a.get("name"))
+            for a in raw_attrs
+            if isinstance(a, dict) and a.get("name")
+        ]
+
+        bbox: tuple[float, float, float, float] | None = None
+        ll = ft.get("latLonBoundingBox")
+        if isinstance(ll, dict):
+            try:
+                bbox = (
+                    float(ll["minx"]),
+                    float(ll["miny"]),
+                    float(ll["maxx"]),
+                    float(ll["maxy"]),
+                )
+            except (KeyError, TypeError, ValueError):
+                bbox = None
+        return {"attributes": attributes, "bbox": bbox}
+
+    def check_layer_renders(
+        self,
+        workspace: str,
+        layer_name: str,
+        bbox: tuple[float, float, float, float] | None = None,
+    ) -> str:
+        """Request a tiny WMS GetMap; return "" when an image is produced, else the GeoServer error text."""
+        if bbox is None:
+            bbox = (-180.0, -90.0, 180.0, 90.0)
+        params = {
+            "service": "WMS",
+            "version": "1.1.1",
+            "request": "GetMap",
+            "layers": f"{workspace}:{layer_name}",
+            "styles": "",
+            "bbox": ",".join(f"{v:.8f}" for v in bbox),
+            "width": "64",
+            "height": "64",
+            "srs": "EPSG:4326",
+            "format": "image/png",
+        }
+        try:
+            resp = self.session.get(
+                f"{self.base_url}/{quote(workspace)}/wms",
+                params=params,
+                timeout=self.config.timeout,
+            )
+        except Exception:
+            return ""
+        ctype = str(resp.headers.get("Content-Type", "")).lower()
+        if ctype.startswith("image/"):
+            return ""
+        text = resp.text or ""
+        match = re.search(r"<ServiceException[^>]*>(.*?)</ServiceException>", text, re.S)
+        raw_msg = match.group(1) if match else text
+        msg = html.unescape(re.sub(r"<[^>]+>", " ", raw_msg))
+        msg = re.sub(r"\s+", " ", msg).strip()
+        if len(msg) > 300:
+            msg = msg[:297].rstrip() + "..."
+        return msg or f"Réponse WMS inattendue ({ctype or 'type inconnu'})"
 
     def list_layers(self, workspace: str) -> list[str]:
         """List all layer names belonging to a workspace."""

@@ -151,6 +151,65 @@ class TestSyncManager(unittest.TestCase):
             title="carte",
         )
 
+    def test_publish_aligns_sld_attributes_and_falls_back_when_style_rejected(self) -> None:
+        sld = (
+            '<StyledLayerDescriptor xmlns="http://www.opengis.net/sld" '
+            'xmlns:se="http://www.opengis.net/se" xmlns:ogc="http://www.opengis.net/ogc" version="1.1.0">'
+            "<NamedLayer><se:Name>x</se:Name><UserStyle><se:FeatureTypeStyle><se:Rule>"
+            "<se:TextSymbolizer><se:Label><ogc:PropertyName>NOM</ogc:PropertyName></se:Label>"
+            "</se:TextSymbolizer></se:Rule></se:FeatureTypeStyle></UserStyle></NamedLayer>"
+            "</StyledLayerDescriptor>"
+        )
+        pg_cfg = PostGISConfig(name="bd", database="bd")
+
+        def make_layers() -> list[LayerSpec]:
+            return [
+                LayerSpec(
+                    layer_id="pg1",
+                    name="localites",
+                    published_name="localites",
+                    source_type="postgis",
+                    crs_authid="EPSG:4326",
+                    is_postgis=True,
+                    pg_database="bd",
+                    pg_table="localites",
+                    style_sld=sld,
+                    selected=True,
+                )
+            ]
+
+        # 1) Attribute names are aligned to the real column before upload; render check passes
+        gs = MagicMock()
+        gs.publish_postgis_table.return_value = "created"
+        gs.get_wms_preview_url.return_value = "http://gs/ws/localites"
+        gs.get_wms_capabilities_url.return_value = "http://gs/ws/wms"
+        gs.get_featuretype_info.return_value = {"attributes": ["qc_id", "nom"], "bbox": None}
+        gs.check_layer_renders.return_value = ""
+        report = SyncManager(gs).publish_project(
+            layers=make_layers(), workspace="ws", mode="postgis", pg_config=pg_cfg
+        )
+        self.assertEqual(report.error_count, 0)
+        uploaded = gs.publish_style.call_args.kwargs["sld_xml"]
+        self.assertIn(">nom</ogc:PropertyName>", uploaded)
+        self.assertNotIn(">NOM</ogc:PropertyName>", uploaded)
+        self.assertEqual(report.results[0].message, "Publiée avec succès")
+        gs.assign_layer_style.assert_called_once()
+
+        # 2) GeoServer still refuses the style -> generic fallback and explicit message
+        gs2 = MagicMock()
+        gs2.publish_postgis_table.return_value = "created"
+        gs2.get_wms_preview_url.return_value = "http://gs/ws/localites"
+        gs2.get_wms_capabilities_url.return_value = "http://gs/ws/wms"
+        gs2.get_featuretype_info.return_value = {"attributes": ["qc_id", "nom"], "bbox": None}
+        gs2.check_layer_renders.return_value = "The style specifies an attribute named 'X'"
+        report2 = SyncManager(gs2).publish_project(
+            layers=make_layers(), workspace="ws", mode="postgis", pg_config=pg_cfg
+        )
+        self.assertEqual(report2.error_count, 0)
+        self.assertEqual(report2.results[0].style_name, "generic")
+        self.assertIn("refusé par GeoServer", report2.results[0].message)
+        self.assertEqual(gs2.assign_layer_style.call_args_list[-1].args[2], "generic")
+
     def test_quick_sync_hash_diff_and_rollback(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             gs = MagicMock()

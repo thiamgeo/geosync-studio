@@ -204,6 +204,52 @@ class TestGeoServerClient(unittest.TestCase):
         put_10 = self.client.session.request.call_args_list[1].kwargs
         self.assertEqual(put_10["headers"]["Content-Type"], "application/vnd.ogc.sld+xml")
 
+    def test_get_featuretype_info_parses_attributes_and_bbox(self) -> None:
+        self.client.session.request.return_value = _mock_response(
+            200,
+            {
+                "featureType": {
+                    "name": "localites",
+                    "latLonBoundingBox": {"minx": -17.4, "maxx": -11.3, "miny": 12.3, "maxy": 16.6},
+                    "attributes": {
+                        "attribute": [
+                            {"name": "qc_id", "binding": "java.lang.Integer"},
+                            {"name": "nom", "binding": "java.lang.String"},
+                        ]
+                    },
+                }
+            },
+        )
+        info = self.client.get_featuretype_info("new_test", "localites")
+        self.assertEqual(info["attributes"], ["qc_id", "nom"])
+        self.assertEqual(info["bbox"], (-17.4, 12.3, -11.3, 16.6))
+
+        self.client.session.request.return_value = _mock_response(404)
+        self.assertEqual(self.client.get_featuretype_info("new_test", "absent"), {})
+
+    def test_check_layer_renders_detects_service_exception(self) -> None:
+        ok = MagicMock()
+        ok.headers = {"Content-Type": "image/png"}
+        ok.text = ""
+        self.client.session.get.return_value = ok
+        self.assertEqual(self.client.check_layer_renders("new_test", "hydrographie"), "")
+
+        bad = MagicMock()
+        bad.headers = {"Content-Type": "application/vnd.ogc.se_xml;charset=UTF-8"}
+        bad.text = (
+            '<?xml version="1.0"?><ServiceExceptionReport version="1.1.1"><ServiceException>\n'
+            "  The requested Style can not be used with this layer.  The style specifies an "
+            "attribute named &apos;NOM&apos;, not found in the &apos;new_test:localites&apos; layer\n"
+            "</ServiceException></ServiceExceptionReport>"
+        )
+        self.client.session.get.return_value = bad
+        msg = self.client.check_layer_renders("new_test", "localites")
+        self.assertIn("attribute named 'NOM'", msg)
+        self.assertNotIn("<", msg)
+
+        self.client.session.get.side_effect = RuntimeError("offline")
+        self.assertEqual(self.client.check_layer_renders("new_test", "localites"), "")
+
     def test_ensure_layer_group(self) -> None:
         self.client.session.request.side_effect = [
             _mock_response(404),

@@ -98,6 +98,54 @@ class TestStyleEngine(unittest.TestCase):
                 self.assertIn(f"{prep1.style_name}.sld", names)
                 self.assertIn(asset_name, names)
 
+    def test_prepare_sld_aligns_property_names_to_real_columns(self) -> None:
+        """SLD attribute names must follow the exact column names published in GeoServer."""
+        raw_sld = """<?xml version="1.0" encoding="UTF-8"?>
+<StyledLayerDescriptor xmlns="http://www.opengis.net/sld" xmlns:ogc="http://www.opengis.net/ogc" xmlns:se="http://www.opengis.net/se" version="1.1.0">
+  <NamedLayer>
+    <se:Name>x</se:Name>
+    <UserStyle>
+      <se:FeatureTypeStyle>
+        <se:Rule>
+          <ogc:Filter>
+            <ogc:PropertyIsEqualTo>
+              <ogc:PropertyName>Dept</ogc:PropertyName>
+              <ogc:Literal>Dakar</ogc:Literal>
+            </ogc:PropertyIsEqualTo>
+          </ogc:Filter>
+          <se:TextSymbolizer>
+            <se:Label><ogc:PropertyName>NOM</ogc:PropertyName></se:Label>
+          </se:TextSymbolizer>
+          <se:TextSymbolizer>
+            <se:Label><ogc:PropertyName>Region</ogc:PropertyName></se:Label>
+          </se:TextSymbolizer>
+          <se:TextSymbolizer>
+            <se:Label><ogc:PropertyName>statut</ogc:PropertyName></se:Label>
+          </se:TextSymbolizer>
+          <se:TextSymbolizer>
+            <se:Label><ogc:PropertyName>inconnu</ogc:PropertyName></se:Label>
+          </se:TextSymbolizer>
+        </se:Rule>
+      </se:FeatureTypeStyle>
+    </UserStyle>
+  </NamedLayer>
+</StyledLayerDescriptor>"""
+        engine = StyleEngine()
+        attrs = ["qc_id", "dept", "nom", "région", "statut"]
+
+        aligned = engine.prepare_sld(raw_sld, "x", layer_attributes=attrs)
+        self.assertIn("<ogc:PropertyName>dept</ogc:PropertyName>", aligned.sld_xml)
+        self.assertIn("<ogc:PropertyName>nom</ogc:PropertyName>", aligned.sld_xml)
+        self.assertIn("<ogc:PropertyName>région</ogc:PropertyName>", aligned.sld_xml)
+        self.assertIn("<ogc:PropertyName>statut</ogc:PropertyName>", aligned.sld_xml)
+        self.assertIn("<ogc:PropertyName>inconnu</ogc:PropertyName>", aligned.sld_xml)
+        self.assertTrue(any("inconnu" in w for w in aligned.warnings))
+        self.assertFalse(any("NOM" in w or "Dept" in w for w in aligned.warnings))
+
+        untouched = engine.prepare_sld(raw_sld, "x")
+        self.assertIn("<ogc:PropertyName>NOM</ogc:PropertyName>", untouched.sld_xml)
+        self.assertNotEqual(untouched.style_hash, aligned.style_hash)
+
     def test_history_store_deduplicates_and_caps_at_max_revisions(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             store = StyleHistoryStore(tmp_dir, max_revisions=5)
