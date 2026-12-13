@@ -1735,6 +1735,30 @@ body {
   }
 
   const strokeLayerBaseOp = new Map();
+  const strokeLayerPassMap = new Map();
+
+  function strokePassLayerEntry(sym, passIdx) {
+    if (!sym || !Array.isArray(sym.stroke_layers) || sym.stroke_layers.length === 0) {
+      if (passIdx === 0 && sym && sym.has_stroke !== false && Number(sym.stroke_opacity ?? 1) > 0) {
+        return {
+          color: sym.stroke_color || "#0F172A",
+          width: typeof sym.stroke_width === "number" ? sym.stroke_width : 1.5,
+          opacity: typeof sym.stroke_opacity === "number" ? sym.stroke_opacity : 1.0,
+        };
+      }
+      return null;
+    }
+    return passIdx < sym.stroke_layers.length ? sym.stroke_layers[passIdx] : null;
+  }
+
+  function strokePassOpacityExpr(layer, passIdx, scale) {
+    return symExprForLayer(layer, (s) => {
+      const sl = strokePassLayerEntry(s, passIdx);
+      if (!sl) return 0;
+      const op = typeof sl.opacity === "number" ? sl.opacity : 1.0;
+      return Math.max(0, Math.round(op * scale * 1000) / 1000);
+    }, 0);
+  }
 
   function hashStringKey(str) {
     let h = 2166136261;
@@ -2131,6 +2155,34 @@ body {
       });
       return;
     }
+    const allSyms = collectLayerSymbols(layer);
+    const maxPasses = Math.min(3, allSyms.reduce((acc, s) => Math.max(acc, Array.isArray(s && s.stroke_layers) ? s.stroke_layers.length : 0), 0));
+    if (st.renderer !== "single" && maxPasses > 1) {
+      for (let pIdx = 0; pIdx < maxPasses; pIdx++) {
+        const pId = baseId + "_p" + pIdx;
+        const pColor = symExprForLayer(layer, (s) => {
+          const sl = strokePassLayerEntry(s, pIdx);
+          return sl ? (sl.color || "#0F172A") : ((s && s.stroke_color) || "#0F172A");
+        }, "#0F172A");
+        const pWidth = symExprForLayer(layer, (s) => {
+          const sl = strokePassLayerEntry(s, pIdx);
+          return sl && typeof sl.width === "number" ? sl.width : 0;
+        }, 0);
+        const pOp = strokePassOpacityExpr(layer, pIdx, opacity);
+        const cfg = {
+          id: pId,
+          type: "line",
+          source: srcId,
+          layout: { visibility: vis, "line-join": lineJoin, "line-cap": lineCap },
+          paint: { "line-color": pColor, "line-width": pWidth, "line-opacity": pOp }
+        };
+        if (filterExpr) cfg.filter = filterExpr;
+        map.addLayer(cfg);
+        strokeLayerPassMap.set(pId, pIdx);
+        createdIds.push(pId);
+      }
+      return;
+    }
     const paint = {
       "line-color": strokeCol,
       "line-width": strokeWidthExpr,
@@ -2372,6 +2424,8 @@ body {
       } else if (mLyr.type === "line") {
         if (strokeLayerBaseOp.has(id)) {
           map.setPaintProperty(id, "line-opacity", Math.max(0, Math.round(strokeLayerBaseOp.get(id) * opacity * 1000) / 1000));
+        } else if (strokeLayerPassMap.has(id)) {
+          map.setPaintProperty(id, "line-opacity", strokePassOpacityExpr(layer, strokeLayerPassMap.get(id), opacity));
         } else {
           map.setPaintProperty(id, "line-opacity", numExprForLayer(layer, "stroke_opacity", 1.0, opacity));
         }

@@ -7,6 +7,7 @@ import logging
 import math
 import os
 import tempfile
+import unicodedata
 from pathlib import Path
 from typing import Iterable
 
@@ -33,6 +34,8 @@ from qgis.core import (
     QgsRenderContext,
     QgsRuleBasedRenderer,
     QgsSimpleFillSymbolLayer,
+    QgsSimpleLineSymbolLayer,
+    QgsSimpleMarkerSymbolLayer,
     QgsSingleSymbolRenderer,
     QgsVectorFileWriter,
     QgsVectorLayer,
@@ -538,6 +541,208 @@ def extract_project_layers() -> list[LayerSpec]:
     return specs
 
 
+def _resolve_layer_field_name(raw_name: str, field_names: list[str]) -> str:
+    """Resolve an attribute name against a layer's exact field spelling (case/accent-insensitive)."""
+    raw = (raw_name or "").strip()
+    if not raw or not field_names:
+        return raw
+    if raw in field_names:
+        return raw
+
+    raw_cf = raw.casefold()
+    ci_matches = [f for f in field_names if f.casefold() == raw_cf]
+    if len(ci_matches) == 1:
+        return ci_matches[0]
+
+    def _fold(val: str) -> str:
+        decomposed = unicodedata.normalize("NFKD", val)
+        return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).casefold()
+
+    raw_folded = _fold(raw)
+    folded_matches = [f for f in field_names if _fold(f) == raw_folded]
+    if len(folded_matches) == 1:
+        return folded_matches[0]
+    return raw
+
+
+def _flatten_enabled_symbol_layers(symbol, max_depth: int = 3) -> list:
+    """Return enabled symbol layers, unwrapping GeometryGenerator sub-symbols recursively."""
+    if symbol is None or max_depth < 0:
+        return []
+    layers: list = []
+    try:
+        cnt = int(symbol.symbolLayerCount()) if hasattr(symbol, "symbolLayerCount") else 0
+        for idx in range(cnt):
+            sl = symbol.symbolLayer(idx)
+            if sl is None:
+                continue
+            if hasattr(sl, "enabled") and not sl.enabled():
+                continue
+            ltype = str(sl.layerType() if hasattr(sl, "layerType") else "")
+            if ltype == "GeometryGenerator" and hasattr(sl, "subSymbol"):
+                sub = sl.subSymbol()
+                if sub is not None and max_depth > 0:
+                    layers.extend(_flatten_enabled_symbol_layers(sub, max_depth - 1))
+                    continue
+            layers.append(sl)
+    except Exception as exc:
+        _logger.debug("Unable to flatten symbol layers: %s", exc)
+    return layers
+
+
+_SLD_INCOMPATIBLE_LAYER_TYPES = {
+    "GeometryGenerator",
+    "HashedLine",
+    "Arrow",
+    "InterpolatedLine",
+    "VectorField",
+    "ShapeburstFill",
+    "GradientFill",
+    "RandomMarkerFill",
+    "RasterFill",
+}
+
+
+def _make_simple_fallback_symbol_layer(symbol, geom_type: int, source_sl=None):
+    """Build a standard SLD-safe simple symbol layer matching color/width of source_sl/symbol."""
+    col = symbol.color() if symbol is not None else None
+    width_val = 0.4
+    dash_pattern = None
+    if source_sl is not None:
+        try:
+            props = source_sl.properties() if hasattr(source_sl, "properties") else {}
+            if hasattr(source_sl, "color") and source_sl.color().isValid():
+                col = source_sl.color()
+            raw_w = props.get("line_width", props.get("outline_width"))
+            if raw_w is not None:
+                width_val = max(0.1, float(raw_w))
+            elif hasattr(source_sl, "width"):
+                width_val = max(0.1, float(source_sl.width()))
+            if str(props.get("line_style", "solid") or "solid").strip().lower() == "dash":
+                dash_pattern = [4.0, 2.0]
+        except Exception:
+            pass
+
+    g_int = int(geom_type)
+    if g_int == 0:
+        sl = QgsSimpleMarkerSymbolLayer()
+        if col is not None and col.isValid():
+            sl.setColor(col)
+        return sl
+    if g_int == 1:
+        sl = QgsSimpleLineSymbolLayer()
+        if col is not None and col.isValid():
+            sl.setColor(col)
+        sl.setWidth(width_val)
+        if dash_pattern:
+            sl.setCustomDashVector(dash_pattern)
+            sl.setUseCustomDashPattern(True)
+        return sl
+    sl = QgsSimpleFillSymbolLayer()
+    if col is not None and col.isValid():
+        sl.setColor(col)
+    return sl
+
+
+def _sanitize_symbol_for_sld(symbol, geom_type: int, force_simple: bool = False):
+    """Clone a QgsSymbol and replace SLD-unsupported layers (e.g. GeometryGenerator)."""
+    if symbol is None:
+        return None
+    target = symbol.clone()
+    cnt = int(target.symbolLayerCount()) if hasattr(target, "symbolLayerCount") else 0
+    for idx in range(cnt):
+        sl = target.symbolLayer(idx)
+        if sl is None:
+            continue
+        ltype = str(sl.layerType() if hasattr(sl, "layerType") else "")
+        if not force_simple and ltype not in _SLD_INCOMPATIBLE_LAYER_TYPES:
+            continue
+
+        replacement = None
+        if ltype == "GeometryGenerator" and hasattr(sl, "subSymbol"):
+            sub = sl.subSymbol()
+            if sub is not None and not force_simple:
+                sub_layers = _flatten_enabled_symbol_layers(sub)
+                for cand in sub_layers:
+                    cand_type = str(cand.layerType() if hasattr(cand, "layerType") else "")
+                    if cand_type not in _SLD_INCOMPATIBLE_LAYER_TYPES:
+                        try:
+                            if int(sub.type()) == int(geom_type):
+                                replacement = cand.clone()
+                                break
+                        except Exception:
+                            pass
+                if replacement is None:
+                    replacement = _make_simple_fallback_symbol_layer(sub, geom_type, sub_layers[0] if sub_layers else None)
+        if replacement is None:
+            replacement = _make_simple_fallback_symbol_layer(symbol, geom_type, sl)
+        target.changeSymbolLayer(idx, replacement)
+    return target
+
+
+def _sanitize_renderer_for_sld(renderer, geom_type: int, field_names: list[str], force_simple: bool = False):
+    """Clone a renderer and sanitize its symbols so QgsVectorLayer.saveSldStyle succeeds."""
+    if renderer is None:
+        return None
+    cloned = renderer.clone()
+    if isinstance(cloned, QgsSingleSymbolRenderer):
+        cloned.setSymbol(_sanitize_symbol_for_sld(cloned.symbol(), geom_type, force_simple))
+    elif isinstance(cloned, QgsCategorizedSymbolRenderer):
+        cloned.setClassAttribute(_resolve_layer_field_name(cloned.classAttribute(), field_names))
+        for idx, cat in enumerate(cloned.categories()):
+            if cat.symbol() is not None:
+                cloned.updateCategorySymbol(
+                    idx, _sanitize_symbol_for_sld(cat.symbol(), geom_type, force_simple)
+                )
+    elif isinstance(cloned, QgsGraduatedSymbolRenderer):
+        cloned.setClassAttribute(_resolve_layer_field_name(cloned.classAttribute(), field_names))
+        for idx, rng in enumerate(cloned.ranges()):
+            if rng.symbol() is not None:
+                cloned.updateRangeSymbol(
+                    idx, _sanitize_symbol_for_sld(rng.symbol(), geom_type, force_simple)
+                )
+    elif isinstance(cloned, QgsRuleBasedRenderer):
+        def _walk_sanitize(rule) -> None:
+            if rule is None:
+                return
+            if rule.symbol() is not None:
+                rule.setSymbol(_sanitize_symbol_for_sld(rule.symbol(), geom_type, force_simple))
+            for child in rule.children():
+                _walk_sanitize(child)
+        _walk_sanitize(cloned.rootRule())
+    return cloned
+
+
+def _fallback_export_sld(layer: QgsVectorLayer, tmp_path: str, force_simple: bool = False) -> bool:
+    """Export SLD using an ephemeral memory layer whose renderer has no SLD-blocking layers."""
+    try:
+        wkb_name = QgsWkbTypes.displayString(layer.wkbType()) or "Geometry"
+        crs_auth = layer.crs().authid() or "EPSG:4326"
+        mem = QgsVectorLayer(f"{wkb_name}?crs={crs_auth}", layer.name(), "memory")
+        if not mem.isValid():
+            return False
+        mem.dataProvider().addAttributes(list(layer.fields()))
+        mem.updateFields()
+
+        field_names = [f.name() for f in layer.fields()]
+        sanitized_renderer = _sanitize_renderer_for_sld(
+            layer.renderer(), int(layer.geometryType()), field_names, force_simple=force_simple
+        )
+        if sanitized_renderer is None:
+            return False
+        mem.setRenderer(sanitized_renderer)
+
+        if layer.labelsEnabled() and layer.labeling() is not None:
+            mem.setLabeling(layer.labeling().clone())
+            mem.setLabelsEnabled(True)
+
+        _err, ok = mem.saveSldStyle(tmp_path)
+        return bool(ok and os.path.isfile(tmp_path) and os.path.getsize(tmp_path) > 0)
+    except Exception as exc:
+        _logger.debug("Fallback SLD export failed for %s: %s", layer.name(), exc)
+        return False
+
+
 def export_layer_sld(layer_id: str) -> tuple[str, str]:
     """Export a QGIS layer's symbology/labels as SLD XML and detect version."""
     layer = QgsProject.instance().mapLayer(layer_id)
@@ -547,7 +752,13 @@ def export_layer_sld(layer_id: str) -> tuple[str, str]:
     fd, tmp_path = tempfile.mkstemp(suffix=".sld", prefix="geosync_sld_")
     os.close(fd)
     try:
-        err_msg, ok = layer.saveSldStyle(tmp_path)
+        _err_msg, ok = layer.saveSldStyle(tmp_path)
+        if (not ok or not os.path.isfile(tmp_path) or os.path.getsize(tmp_path) == 0) and isinstance(
+            layer, QgsVectorLayer
+        ):
+            ok = _fallback_export_sld(layer, tmp_path, force_simple=False)
+            if not ok:
+                ok = _fallback_export_sld(layer, tmp_path, force_simple=True)
         if not ok or not os.path.isfile(tmp_path):
             return "", "1.1.0"
         with open(tmp_path, "r", encoding="utf-8", errors="replace") as fh:
@@ -1301,18 +1512,7 @@ def _symbol_to_maplibre_dict(symbol) -> dict:
         _logger.debug("Unable to read symbol opacity: %s", exc)
         sym_op = 1.0
 
-    enabled_layers = []
-    try:
-        cnt = int(symbol.symbolLayerCount()) if hasattr(symbol, "symbolLayerCount") else 0
-        for idx in range(cnt):
-            sl = symbol.symbolLayer(idx)
-            if sl is None:
-                continue
-            if hasattr(sl, "enabled") and not sl.enabled():
-                continue
-            enabled_layers.append(sl)
-    except Exception as exc:
-        _logger.debug("Unable to enumerate symbol layers: %s", exc)
+    enabled_layers = _flatten_enabled_symbol_layers(symbol)
 
     try:
         is_line = isinstance(symbol, QgsLineSymbol)
@@ -1708,7 +1908,7 @@ def _hidden_maplibre_symbol() -> dict:
     return sym
 
 
-def _qgis_expr_to_maplibre_filter(expr_str: str):
+def _qgis_expr_to_maplibre_filter(expr_str: str, field_names: list[str] | None = None):
     """Compile a subset of QGIS filter expressions into a MapLibre GL JS filter array."""
     txt = (expr_str or "").strip()
     if not txt:
@@ -1725,10 +1925,13 @@ def _qgis_expr_to_maplibre_filter(expr_str: str):
         _logger.debug("Unable to parse QGIS rule expression '%s': %s", txt, exc)
         return None
 
+    fields = field_names or []
+
     def _col_name(node) -> str | None:
         ntype = type(node).__name__
         if "ColumnRef" in ntype and hasattr(node, "name"):
-            return str(node.name() or "").strip()
+            raw_col = str(node.name() or "").strip()
+            return _resolve_layer_field_name(raw_col, fields) if raw_col else None
         return None
 
     def _lit_val(node):
@@ -1822,7 +2025,7 @@ def _qgis_expr_to_maplibre_filter(expr_str: str):
     return _convert(root)
 
 
-def _extract_rule_based_style(renderer) -> dict:
+def _extract_rule_based_style(renderer, field_names: list[str] | None = None) -> dict:
     """Convert a QgsRuleBasedRenderer tree into a flat ordered MapLibre rule_based spec."""
     extracted_rules: list[dict] = []
     first_sym = None
@@ -1855,7 +2058,7 @@ def _extract_rule_based_style(renderer) -> dict:
                     }
                 )
             else:
-                ml_filter = _qgis_expr_to_maplibre_filter(combined)
+                ml_filter = _qgis_expr_to_maplibre_filter(combined, field_names=field_names)
                 if ml_filter is not None or not combined:
                     extracted_rules.append(
                         {
@@ -1899,6 +2102,7 @@ def extract_layer_maplibre_style(layer_id: str) -> dict:
         "symbol": _symbol_to_maplibre_dict(None),
     }
 
+    field_names = [f.name() for f in layer.fields()]
     renderer = layer.renderer()
     # Unwrap wrapper renderers (e.g., InvertedPolygons, PointCluster, PointDisplacement)
     while renderer is not None and hasattr(renderer, "embeddedRenderer") and callable(renderer.embeddedRenderer):
@@ -1912,7 +2116,7 @@ def extract_layer_maplibre_style(layer_id: str) -> dict:
         style["symbol"] = _symbol_to_maplibre_dict(renderer.symbol())
     elif isinstance(renderer, QgsCategorizedSymbolRenderer):
         style["renderer"] = "categorized"
-        style["field"] = str(renderer.classAttribute() or "")
+        style["field"] = _resolve_layer_field_name(str(renderer.classAttribute() or ""), field_names)
         cats = []
         default_sym = None
         for cat in renderer.categories():
@@ -1940,7 +2144,7 @@ def extract_layer_maplibre_style(layer_id: str) -> dict:
         style["symbol"] = cats[0]["symbol"] if cats else (default_sym or _symbol_to_maplibre_dict(None))
     elif isinstance(renderer, QgsGraduatedSymbolRenderer):
         style["renderer"] = "graduated"
-        style["field"] = str(renderer.classAttribute() or "")
+        style["field"] = _resolve_layer_field_name(str(renderer.classAttribute() or ""), field_names)
         ranges = []
         for rng in renderer.ranges():
             if hasattr(rng, "renderState") and not rng.renderState():
@@ -1957,7 +2161,7 @@ def extract_layer_maplibre_style(layer_id: str) -> dict:
         style["default_symbol"] = _hidden_maplibre_symbol()
         style["symbol"] = ranges[0]["symbol"] if ranges else _symbol_to_maplibre_dict(None)
     elif isinstance(renderer, QgsRuleBasedRenderer):
-        rule_spec = _extract_rule_based_style(renderer)
+        rule_spec = _extract_rule_based_style(renderer, field_names=field_names)
         style.update(rule_spec)
     else:
         try:
@@ -1971,7 +2175,7 @@ def extract_layer_maplibre_style(layer_id: str) -> dict:
             labeling = layer.labeling()
             if isinstance(labeling, QgsVectorLayerSimpleLabeling):
                 pal = labeling.settings()
-                field_name = str(pal.fieldName or "").strip()
+                field_name = _resolve_layer_field_name(str(pal.fieldName or "").strip(), field_names)
                 if field_name:
                     fmt = pal.format()
                     lbl_color = fmt.color().name()

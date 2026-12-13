@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from pathlib import Path
 
@@ -135,7 +136,7 @@ class GeoNodeClient:
                         (
                             f"{src.stem}.sld",
                             sld_xml.encode("utf-8"),
-                            "application/vnd.ogc.sld+xml",
+                            "application/xml",
                         ),
                     )
                 )
@@ -166,6 +167,7 @@ class GeoNodeClient:
 
         status = "uploaded"
         msg = "Upload accepté par GeoNode"
+        resource_pk: int | None = None
 
         if exec_id and poll_timeout_s > 0:
             deadline = time.monotonic() + float(poll_timeout_s)
@@ -179,6 +181,22 @@ class GeoNodeClient:
                 if st_resp.ok:
                     req_obj = st_resp.json().get("request") or st_resp.json()
                     req_status = str(req_obj.get("status") or "").lower()
+                    out_params = req_obj.get("output_params") or {}
+                    resources = out_params.get("resources") if isinstance(out_params, dict) else None
+                    if isinstance(resources, list) and resources:
+                        first_res = resources[0] if isinstance(resources[0], dict) else {}
+                        if first_res.get("id") is not None:
+                            try:
+                                resource_pk = int(first_res["id"])
+                            except (TypeError, ValueError):
+                                resource_pk = None
+                        detail_url = str(first_res.get("detail_url") or "")
+                        if detail_url:
+                            dataset_url = (
+                                f"{self.base_url}{detail_url}"
+                                if detail_url.startswith("/")
+                                else detail_url
+                            )
                     if req_status in ("finished", "processed", "complete"):
                         status = "processed"
                         msg = "Traitement terminé sur GeoNode"
@@ -189,6 +207,23 @@ class GeoNodeClient:
                         )
                 time.sleep(0.25)
 
+        if resource_pk is None and dataset_url:
+            m_pk = re.search(r"/datasets?/(\d+)", dataset_url)
+            if m_pk:
+                resource_pk = int(m_pk.group(1))
+
+        if status == "processed" and sld_xml and resource_pk is not None and src.suffix.lower() not in (".tif", ".tiff"):
+            style_ok, style_msg = self.upload_style(
+                resource_pk=resource_pk,
+                sld_xml=sld_xml,
+                style_name=src.stem,
+                poll_timeout_s=min(float(poll_timeout_s), 30.0),
+            )
+            if style_ok:
+                msg = f"{msg} • style SLD appliqué"
+            else:
+                msg = f"{msg} • style SLD non appliqué ({style_msg})"
+
         return GeoNodeUploadResult(
             layer_name=layer_title,
             status=status,
@@ -197,6 +232,68 @@ class GeoNodeClient:
             message=msg,
             elapsed_s=round(time.monotonic() - t0, 3),
         )
+
+    def upload_style(
+        self,
+        resource_pk: int,
+        sld_xml: str,
+        style_name: str = "style",
+        poll_timeout_s: float = 30.0,
+    ) -> tuple[bool, str]:
+        """Apply/update an SLD style on an existing GeoNode dataset via API v2."""
+        if not self.base_url:
+            return False, "URL GeoNode requise."
+        if not sld_xml or not sld_xml.strip():
+            return False, "SLD vide."
+
+        safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", style_name or "style").strip("._-") or "style"
+        sld_bytes = sld_xml.encode("utf-8")
+        files = [
+            ("base_file", (f"{safe_name}.sld", sld_bytes, "application/xml")),
+            ("sld_file", (f"{safe_name}.sld", sld_bytes, "application/xml")),
+        ]
+        data = {
+            "action": "resource_style_upload",
+            "resource_pk": str(int(resource_pk)),
+        }
+        try:
+            resp = self.session.post(
+                f"{self.base_url}/api/v2/uploads/upload/",
+                data=data,
+                files=files,
+                headers=self._headers(),
+                auth=self._auth(),
+                timeout=max(self.timeout, 60),
+            )
+        except Exception as exc:
+            return False, f"Requête style GeoNode impossible : {exc}"
+
+        if not resp.ok:
+            return False, f"HTTP {resp.status_code} ({self._extract_error(resp)})"
+
+        payload = resp.json() if resp.content else {}
+        exec_id = str(payload.get("execution_id") or payload.get("id") or "")
+        if exec_id and poll_timeout_s > 0:
+            deadline = time.monotonic() + float(poll_timeout_s)
+            while time.monotonic() < deadline:
+                try:
+                    st_resp = self.session.get(
+                        f"{self.base_url}/api/v2/executionrequest/{exec_id}/",
+                        headers=self._headers(),
+                        auth=self._auth(),
+                        timeout=self.timeout,
+                    )
+                    if st_resp.ok:
+                        req_obj = st_resp.json().get("request") or st_resp.json()
+                        req_status = str(req_obj.get("status") or "").lower()
+                        if req_status in ("finished", "processed", "complete"):
+                            return True, "Style SLD appliqué"
+                        if req_status in ("failed", "error"):
+                            return False, str(req_obj.get("log") or req_status)
+                except Exception:
+                    pass
+                time.sleep(0.25)
+        return True, "Style SLD envoyé"
 
     def update_dataset_metadata(
         self,

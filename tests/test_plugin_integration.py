@@ -934,6 +934,73 @@ class TestPluginIntegration(unittest.TestCase):
             plugin.unload()
             main_win.deleteLater()
 
+    def test_routes_case_mismatch_and_geometry_generator_sld_and_maplibre(self) -> None:
+        """Categorized uppercase field + GeometryGenerator subSymbol must work in MapLibre and SLD."""
+        if not (QGIS_PLUGINS_DIR / "geosync_studio" / "__init__.py").is_file():
+            self.skipTest("Plugin not present in QGIS plugins folder")
+
+        from qgis.core import (
+            QgsCategorizedSymbolRenderer,
+            QgsGeometryGeneratorSymbolLayer,
+            QgsLineSymbol,
+            QgsProject,
+            QgsRendererCategory,
+            QgsSimpleLineSymbolLayer,
+            QgsVectorLayer,
+        )
+        from qgis.PyQt.QtGui import QColor
+        import geosync_studio  # noqa: F401
+        from geosync_studio import qgis_adapter
+        from geosync_core.style_engine import StyleEngine
+
+        vl = QgsVectorLayer("MultiLineString?crs=EPSG:4326&field=fonction:string", "RoutesTest", "memory")
+        self.assertTrue(vl.isValid())
+
+        # Category 1: dual-stroke line
+        sym_4v = QgsLineSymbol()
+        sl_outer = QgsSimpleLineSymbolLayer(QColor("#000000"), 1.8)
+        sl_inner = QgsSimpleLineSymbolLayer(QColor("#ff6011"), 1.2)
+        sym_4v.changeSymbolLayer(0, sl_outer)
+        sym_4v.appendSymbolLayer(sl_inner)
+
+        # Category 2: GeometryGenerator wrapping inner QgsLineSymbol (#0c64ff)
+        sym_digues = QgsLineSymbol()
+        gen_layer = QgsGeometryGeneratorSymbolLayer.create({"SymbolType": "Line", "geometryModifier": "$geometry"})
+        inner_line = QgsLineSymbol()
+        inner_line.changeSymbolLayer(0, QgsSimpleLineSymbolLayer(QColor("#0c64ff"), 0.5))
+        gen_layer.setSubSymbol(inner_line)
+        sym_digues.changeSymbolLayer(0, gen_layer)
+
+        renderer = QgsCategorizedSymbolRenderer(
+            "FONCTION",
+            [
+                QgsRendererCategory("Route principale à 4 voies", sym_4v, "Route principale à 4 voies"),
+                QgsRendererCategory("Digues", sym_digues, "Digues"),
+            ],
+        )
+        vl.setRenderer(renderer)
+        QgsProject.instance().addMapLayer(vl)
+        try:
+            ml_style = qgis_adapter.extract_layer_maplibre_style(vl.id())
+            self.assertEqual(ml_style["renderer"], "categorized")
+            self.assertEqual(ml_style["field"], "fonction")
+            by_val = {c["value"]: c["symbol"] for c in ml_style["categories"]}
+            self.assertEqual(len(by_val["Route principale à 4 voies"]["stroke_layers"]), 2)
+            self.assertTrue(by_val["Digues"]["has_stroke"])
+            self.assertEqual(by_val["Digues"]["stroke_color"].lower(), "#0c64ff")
+            self.assertGreater(by_val["Digues"]["stroke_width"], 0.0)
+
+            sld_xml, _ver = qgis_adapter.export_layer_sld(vl.id())
+            self.assertTrue(sld_xml.strip())
+            self.assertIn("#ff6011", sld_xml.lower())
+            self.assertIn("#0c64ff", sld_xml.lower())
+            self.assertIn("fonction", sld_xml)
+
+            prep = StyleEngine().prepare_sld(sld_xml, "routes", layer_attributes=["fonction"])
+            self.assertIn("fonction", prep.sld_xml)
+        finally:
+            QgsProject.instance().removeMapLayer(vl.id())
+
 
 if __name__ == "__main__":
     unittest.main()

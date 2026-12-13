@@ -20,10 +20,14 @@
 
 html {
   scroll-behavior: smooth;
+  max-width: 100%;
+  overflow-x: clip;
 }
 
 body {
   margin: 0;
+  max-width: 100%;
+  overflow-x: clip;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   color: var(--ink);
   background: var(--page-bg);
@@ -34,6 +38,8 @@ body {
 .layout {
   display: flex;
   min-height: 100vh;
+  width: 100%;
+  max-width: 100%;
 }
 
 /* Sphinx ReadTheDocs-style left navigation (GeoNode / GeoCat / QGIS style) */
@@ -170,10 +176,24 @@ body {
   text-decoration: underline;
 }
 
+.sidebar-backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.45);
+  z-index: 28;
+}
+
+.sidebar-backdrop.open {
+  display: block;
+}
+
 /* Main document area */
 .main-wrap {
   margin-left: var(--sidebar-w);
   flex: 1;
+  width: 100%;
+  max-width: 100%;
   background: var(--doc-bg);
   min-width: 0;
 }
@@ -210,7 +230,8 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   padding-bottom: 10px;
   margin-bottom: 22px;
   border-bottom: 1px solid var(--border);
@@ -288,6 +309,12 @@ code {
   border-radius: 2px;
   padding: 1px 5px;
   color: #C7254E;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+a, p, li, .figcaption {
+  overflow-wrap: break-word;
 }
 
 pre {
@@ -295,7 +322,9 @@ pre {
   border: 1px solid var(--border);
   border-radius: 2px;
   padding: 12px 14px;
+  max-width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   font-size: 13px;
   line-height: 1.5;
   margin: 0 0 16px 0;
@@ -306,6 +335,8 @@ pre code {
   background: transparent;
   padding: 0;
   color: var(--heading);
+  overflow-wrap: normal;
+  word-break: normal;
 }
 
 /* Sphinx Admonitions */
@@ -447,22 +478,81 @@ pre code {
 .figure {
   margin: 18px 0 22px 0;
   text-align: center;
+  max-width: 100%;
 }
 
 .figure img {
+  display: block;
+  margin: 0 auto;
   max-width: 100%;
+  width: auto;
   height: auto;
   border: 1px solid var(--border);
   border-radius: 2px;
   background: #FFFFFF;
+  cursor: zoom-in;
 }
 
 .figure.dock-shot img {
-  max-width: 440px;
+  width: 100%;
+  max-width: min(100%, 440px);
 }
 
 .figure.cf-shot img {
-  max-width: 720px;
+  width: 100%;
+  max-width: min(100%, 720px);
+}
+
+.table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  margin: 14px 0 20px 0;
+}
+
+.table-wrap table {
+  margin: 0;
+}
+
+.img-lightbox {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(15, 23, 42, 0.88);
+  padding: 20px;
+  align-items: center;
+  justify-content: center;
+}
+
+.img-lightbox.open {
+  display: flex;
+}
+
+.img-lightbox img {
+  max-width: 96vw;
+  max-height: 90vh;
+  width: auto;
+  height: auto;
+  border-radius: 4px;
+  background: #FFFFFF;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+}
+
+.img-lightbox-close {
+  position: fixed;
+  top: 14px;
+  right: 16px;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(15, 23, 42, 0.75);
+  color: #FFFFFF;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
 }
 
 .figcaption {
@@ -520,6 +610,7 @@ section.search-hidden {
 
 @media (max-width: 900px) {
   .sidebar {
+    max-width: 85vw;
     transform: translateX(-100%);
     transition: transform 0.2s ease;
   }
@@ -535,7 +626,37 @@ section.search-hidden {
   .doc-container {
     padding: 20px 18px 40px 18px;
   }
+  h2, h3 {
+    scroll-margin-top: 64px;
+  }
   .toc-list {
     columns: 1;
+  }
+}
+
+@media (max-width: 600px) {
+  body {
+    font-size: 14px;
+  }
+  .doc-container {
+    padding: 16px 14px 36px 14px;
+  }
+  h1 {
+    font-size: 23px;
+  }
+  h2 {
+    font-size: 18.5px;
+    margin-top: 26px;
+  }
+  h3 {
+    font-size: 15.5px;
+  }
+  .token-checklist label {
+    padding: 8px 10px;
+    font-size: 13.5px;
+  }
+  th, td {
+    padding: 6px 8px;
+    font-size: 13px;
   }
 }

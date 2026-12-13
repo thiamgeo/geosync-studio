@@ -86,9 +86,21 @@ class TestGeoNodeClient(unittest.TestCase):
             self.assertEqual(res.execution_id, "exec_77")
             self.assertEqual(res.dataset_url, "https://geonode.example.org/catalogue/#/dataset/10")
 
-            # Ensure Bearer header was sent
-            post_call = next(c for c in session.calls if c[0] == "POST")
-            self.assertEqual(post_call[2]["headers"]["Authorization"], "Bearer gn_bearer_123")
+            # Ensure Bearer header was sent and 2-step SLD upload ran for GeoPackage
+            post_calls = [c for c in session.calls if c[0] == "POST"]
+            self.assertGreaterEqual(len(post_calls), 2)
+            self.assertEqual(post_calls[0][2]["headers"]["Authorization"], "Bearer gn_bearer_123")
+            gpkg_sld_tuple = next(f for f in post_calls[0][2]["files"] if f[0] == "sld_file")
+            self.assertEqual(gpkg_sld_tuple[1][2], "application/xml")
+            style_call = post_calls[1][2]
+            self.assertEqual(style_call["data"]["action"], "resource_style_upload")
+            self.assertEqual(style_call["data"]["resource_pk"], "10")
+            style_fields = {f[0]: f[1] for f in style_call["files"]}
+            self.assertIn("base_file", style_fields)
+            self.assertIn("sld_file", style_fields)
+            self.assertEqual(style_fields["base_file"][2], "application/xml")
+            self.assertEqual(style_fields["sld_file"][2], "application/xml")
+            self.assertIn("style SLD appliqué", res.message)
 
         patched = client.update_dataset_metadata(10, title="Updated", keywords=["sig", "senegal"])
         self.assertEqual(patched["dataset"]["title"], "Updated")

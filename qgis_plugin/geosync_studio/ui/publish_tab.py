@@ -505,6 +505,7 @@ class PublishTab(QWidget):
                                 published_name=pub,
                                 sld_version=sld_ver,
                                 layer_opacity=lyr.opacity,
+                                layer_attributes=qgis_adapter.get_layer_field_names(lyr.layer_id),
                             ).sld_xml
 
                     res = client.upload_dataset(
@@ -512,11 +513,12 @@ class PublishTab(QWidget):
                         title=lyr.name,
                         sld_xml=sld_xml,
                         abstract=abstract,
+                        poll_timeout_s=45.0,
                     )
                     results.append(res)
                     self._log(
-                        f"[GeoNode {idx}/{len(layers)}] {lyr.name} → {res.status}"
-                        + (f" ({res.dataset_url})" if res.dataset_url else "")
+                        f"[GeoNode {idx}/{len(layers)}] {lyr.name} → {res.status} ({res.message})"
+                        + (f" — {res.dataset_url}" if res.dataset_url else "")
                     )
 
             self._set_gn_status(
