@@ -734,7 +734,11 @@ class TestPluginIntegration(unittest.TestCase):
             self.assertIsNotNone(dock.webgis_tab._server)
             self.assertTrue(dock.webgis_tab._server.is_running)
             self.assertEqual(dock.webgis_tab._server_mode, "standalone")
+            self.assertFalse(dock.webgis_tab.lan_progress.isHidden())
+            self.assertEqual(dock.webgis_tab.lan_progress.value(), 100)
             dock.webgis_tab._stop_local_server()
+            self.assertEqual(dock.webgis_tab.lan_progress.value(), 0)
+            self.assertTrue(dock.webgis_tab.lan_progress.isHidden())
         finally:
             QgsProject.instance().removeMapLayer(vl.id())
             plugin.unload()

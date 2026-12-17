@@ -12,6 +12,7 @@ import gzip
 import html
 import json
 import math
+import re
 import shutil
 import tempfile
 import time
@@ -21,6 +22,8 @@ from pathlib import Path
 
 from .models import WebGISProjectConfig
 from .postgis_inspector import sanitize_identifier
+from .webgis_layout_export import render_layout_export_js
+from .webgis_leaflet import LEAFLET_CSS_URL, LEAFLET_JS_URL, render_leaflet_js
 
 MAPLIBRE_VERSION = "4.7.1"
 MAPLIBRE_CSS_URL = f"https://unpkg.com/maplibre-gl@{MAPLIBRE_VERSION}/dist/maplibre-gl.css"
@@ -235,11 +238,33 @@ class WebGISBuilder:
                     except OSError:
                         pass
 
+        engine_val = str(getattr(config, "engine", "maplibre") or "maplibre").strip().lower()
+        if engine_val not in ("maplibre", "leaflet"):
+            engine_val = "maplibre"
+        ui_theme_val = str(getattr(config, "ui_theme", "modern") or "modern").strip().lower()
+        if ui_theme_val not in ("modern", "floating", "dark", "editorial"):
+            ui_theme_val = "modern"
+        raw_accent = str(getattr(config, "accent_color", "#2563EB") or "#2563EB").strip()
+        accent_val = raw_accent if re.fullmatch(r"#[0-9a-fA-F]{6}", raw_accent) else "#2563EB"
+        font_scale_val = "large" if str(getattr(config, "font_scale", "normal") or "").strip().lower() == "large" else "normal"
+        popup_mode_val = "panel" if str(getattr(config, "popup_mode", "popup") or "").strip().lower() == "panel" else "popup"
+        sidebar_pos_val = str(getattr(config, "sidebar_position", "left") or "left").strip().lower()
+        if sidebar_pos_val not in ("left", "right", "collapsed"):
+            sidebar_pos_val = "left"
+
         build_version = str(int(time.time() * 1000))
         config_payload = {
             "title": config.title or "Carte Interactive WebGIS",
             "subtitle": config.subtitle or "",
+            "description": getattr(config, "description", "") or "",
+            "author": getattr(config, "author", "") or "",
             "mode": config.mode,
+            "engine": engine_val,
+            "ui_theme": ui_theme_val,
+            "accent_color": accent_val,
+            "font_scale": font_scale_val,
+            "popup_mode": popup_mode_val,
+            "sidebar_position": sidebar_pos_val,
             "build_version": build_version,
             "default_basemap": config.default_basemap or "osm",
             "bounds": config.bounds,
@@ -247,8 +272,14 @@ class WebGISBuilder:
             "enable_search": bool(config.enable_search),
             "enable_measure": bool(config.enable_measure),
             "enable_geolocation": bool(config.enable_geolocation),
+            "enable_attribute_table": bool(getattr(config, "enable_attribute_table", True)),
+            "enable_export_png": bool(getattr(config, "enable_export_png", True)),
+            "enable_3d_tilt": bool(getattr(config, "enable_3d_tilt", True)),
+            "enable_theme_toggle": bool(getattr(config, "enable_theme_toggle", True)),
+            "enable_fullscreen": bool(getattr(config, "enable_fullscreen", True)),
             "geoserver_base_url": config.geoserver_base_url,
             "workspace": config.workspace,
+            "project_crs": str(getattr(config, "project_crs", "") or "").strip(),
             "docs_url": (config.docs_url or DOCS_URL).strip() or DOCS_URL,
             "glyphs_url": GLYPHS_URL,
             "layers": normalized_layers,
@@ -270,7 +301,10 @@ class WebGISBuilder:
             encoding="utf-8",
         )
         (out_path / "style.css").write_text(self._render_css(), encoding="utf-8")
-        (out_path / "app.js").write_text(self._render_js(), encoding="utf-8")
+        js_body = render_layout_export_js() + "\n" + (
+            render_leaflet_js() if engine_val == "leaflet" else self._render_js()
+        )
+        (out_path / "app.js").write_text(js_body, encoding="utf-8")
         (out_path / ".nojekyll").write_text("", encoding="utf-8")
 
         return out_path
@@ -311,8 +345,32 @@ class WebGISBuilder:
     ) -> str:
         safe_title = html.escape(config.title or "Carte Interactive — GeoSync Studio", quote=True)
         safe_sub = html.escape(config.subtitle or "", quote=True)
+        safe_desc = html.escape(getattr(config, "description", "") or "", quote=True)
+        safe_author = html.escape(getattr(config, "author", "") or "", quote=True)
         safe_docs_url = html.escape((config.docs_url or DOCS_URL).strip() or DOCS_URL, quote=True)
         subtitle_html = f'<span class="brand-sub">{safe_sub}</span>' if safe_sub else ""
+
+        engine = str(getattr(config, "engine", "maplibre") or "maplibre").strip().lower()
+        is_leaflet = engine == "leaflet"
+        ui_theme = str(getattr(config, "ui_theme", "modern") or "modern").strip().lower()
+        if ui_theme not in ("modern", "floating", "dark", "editorial"):
+            ui_theme = "modern"
+        raw_accent = str(getattr(config, "accent_color", "#2563EB") or "#2563EB").strip()
+        accent = raw_accent if re.fullmatch(r"#[0-9a-fA-F]{6}", raw_accent) else "#2563EB"
+        r_acc, g_acc, b_acc = int(accent[1:3], 16), int(accent[3:5], 16), int(accent[5:7], 16)
+        font_scale = "large" if str(getattr(config, "font_scale", "normal") or "").strip().lower() == "large" else "normal"
+        sidebar_pos = str(getattr(config, "sidebar_position", "left") or "left").strip().lower()
+        if sidebar_pos not in ("left", "right", "collapsed"):
+            sidebar_pos = "left"
+        html_class = ' class="dark-mode"' if ui_theme == "dark" else ""
+        html_style = (
+            f"--primary:{accent};--primary-hover:{accent};"
+            f"--primary-soft:rgba({r_acc},{g_acc},{b_acc},0.12);"
+            f"--primary-ring:rgba({r_acc},{g_acc},{b_acc},0.22);"
+        )
+
+        map_css_url = LEAFLET_CSS_URL if is_leaflet else MAPLIBRE_CSS_URL
+        map_js_url = LEAFLET_JS_URL if is_leaflet else MAPLIBRE_JS_URL
 
         basemap_options = (
             '<option value="osm">OSM Standard</option>'
@@ -324,12 +382,52 @@ class WebGISBuilder:
             '<option value="none">Aucun fond</option>'
         )
 
-        svg_menu = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>'
+        basemap_gallery_cards = (
+            '<button type="button" class="bm-card" data-bm="osm"><span class="bm-thumb bm-thumb-osm"></span><span>OSM Standard</span></button>'
+            '<button type="button" class="bm-card" data-bm="streets"><span class="bm-thumb bm-thumb-streets"></span><span>Plan Rues (Esri)</span></button>'
+            '<button type="button" class="bm-card" data-bm="positron"><span class="bm-thumb bm-thumb-positron"></span><span>Clair (Esri)</span></button>'
+            '<button type="button" class="bm-card" data-bm="dark"><span class="bm-thumb bm-thumb-dark"></span><span>Sombre (Esri)</span></button>'
+            '<button type="button" class="bm-card" data-bm="topo"><span class="bm-thumb bm-thumb-topo"></span><span>Topographique (Esri)</span></button>'
+            '<button type="button" class="bm-card" data-bm="satellite"><span class="bm-thumb bm-thumb-sat"></span><span>Satellite (Esri)</span></button>'
+            '<button type="button" class="bm-card" data-bm="none"><span class="bm-thumb bm-thumb-none"></span><span>Aucun fond</span></button>'
+        )
+
+        svg_menu = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>'
         svg_search = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="7" cy="7" r="4.3"/><path d="M10.2 10.2L13.5 13.5"/></svg>'
-        svg_close = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg>'
-        svg_ruler = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 11.5L11.5 2 14 4.5 4.5 14 2 11.5z"/><path d="M6.2 7.3l1.3 1.3M8.5 5l1.3 1.3"/></svg>'
-        svg_area = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><polygon points="3,4 12.5,2.5 13.5,12.5 4,13"/><circle cx="3" cy="4" r="1.2" fill="currentColor"/><circle cx="12.5" cy="2.5" r="1.2" fill="currentColor"/><circle cx="13.5" cy="12.5" r="1.2" fill="currentColor"/><circle cx="4" cy="13" r="1.2" fill="currentColor"/></svg>'
+        svg_close = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg>'
+        svg_ruler = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 11.5L11.5 2 14 4.5 4.5 14 2 11.5z"/><path d="M6.2 7.3l1.3 1.3M8.5 5l1.3 1.3"/></svg>'
+        svg_area = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><polygon points="3,4 12.5,2.5 13.5,12.5 4,13"/><circle cx="3" cy="4" r="1.2" fill="currentColor"/><circle cx="12.5" cy="2.5" r="1.2" fill="currentColor"/><circle cx="13.5" cy="12.5" r="1.2" fill="currentColor"/><circle cx="4" cy="13" r="1.2" fill="currentColor"/></svg>'
         svg_target = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="8" cy="8" r="4.5"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2"/></svg>'
+        svg_table = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M2 6.5h12M6.5 6.5v6.5"/></svg>'
+        svg_layers = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M8 2.5L2.5 5.5 8 8.5l5.5-3-5.5-3z"/><path d="M2.5 8.5L8 11.5l5.5-3"/><path d="M2.5 11.2L8 14l5.5-2.8"/></svg>'
+        svg_camera = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2.5 5.5h2l1.2-1.8h4.6l1.2 1.8h2a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1z"/><circle cx="8" cy="9" r="2.2"/></svg>'
+        svg_moon = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M13.2 10.2A5.5 5.5 0 0 1 5.8 2.8a5.5 5.5 0 1 0 7.4 7.4z"/></svg>'
+        svg_expand = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>'
+        svg_info = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="8" cy="8" r="5.5"/><path d="M8 7.2v3.6M8 4.8h.01"/></svg>'
+        svg_resize_v = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l4-4 4 4"/><path d="M16 15l-4 4-4-4"/></svg>'
+
+        safe_crs = html.escape(getattr(config, "project_crs", "") or "", quote=True)
+        info_btn_html = (
+            f'<button type="button" id="btn-project-info" class="icon-btn" title="Informations sur le projet" aria-label="Informations">{svg_info}</button>'
+            if (safe_desc or safe_author)
+            else ""
+        )
+        info_popover_html = (
+            '<div class="info-popover hidden" id="info-popover">'
+            '<div class="info-popover-head">'
+            f'<strong>{safe_title}</strong>'
+            f'<button type="button" id="info-close" class="info-close-btn" aria-label="Fermer">{svg_close}</button>'
+            '</div>'
+            + (f'<p class="info-popover-desc">{safe_desc}</p>' if safe_desc else "")
+            + '<div class="info-popover-meta-grid">'
+            + (f'<div><span>Auteur</span><strong>{safe_author}</strong></div>' if safe_author else "")
+            + (f'<div><span>Projection</span><strong>{safe_crs}</strong></div>' if safe_crs else "")
+            + f'<div><span>Couches</span><strong>{len(config.layers or [])}</strong></div>'
+            + '</div>'
+            + "</div>"
+            if (safe_desc or safe_author)
+            else ""
+        )
 
         search_html = (
             '<div class="search-box" id="search-box">'
@@ -367,12 +465,63 @@ class WebGISBuilder:
             if config.enable_measure
             else ""
         )
+        mobile_extra_btns = (
+            (
+                f'<button type="button" class="tool-btn" id="btn-attr-table-mobile">{svg_table}<span>Table</span></button>'
+                if getattr(config, "enable_attribute_table", True)
+                else ""
+            )
+            + (
+                f'<button type="button" class="tool-btn" id="btn-export-layout-mobile">{svg_camera}<span>Mise en page PNG</span></button>'
+                if getattr(config, "enable_export_png", True)
+                else ""
+            )
+        )
         mobile_measure_btns = (
             f'<button type="button" class="tool-btn mobile-measure-btn" id="btn-measure-line-mobile">{svg_ruler}<span>Distance</span></button>'
             f'<button type="button" class="tool-btn mobile-measure-btn" id="btn-measure-area-mobile">{svg_area}<span>Surface</span></button>'
             if config.enable_measure
             else ""
         )
+        attr_table_btn_html = (
+            f'<button type="button" class="tool-btn" id="btn-attr-table" title="Ouvrir la table attributaire">{svg_table}<span>Table</span></button>'
+            if getattr(config, "enable_attribute_table", True)
+            else ""
+        )
+        tilt_3d_btn_html = (
+            '<button type="button" class="tool-btn" id="btn-tilt-3d" title="Basculer l\'inclinaison 3D"><span>3D</span></button>'
+            if getattr(config, "enable_3d_tilt", True) and not is_leaflet
+            else ""
+        )
+        export_png_btn_html = (
+            '<div class="export-picker-wrap">'
+            f'<button type="button" class="icon-btn" id="btn-export-png" title="Exporter une mise en page ou capture PNG" aria-label="Export PNG">{svg_camera}</button>'
+            '<div class="export-menu hidden" id="export-menu">'
+            '<div class="export-menu-title">Export Image PNG</div>'
+            '<button type="button" class="export-menu-item" id="btn-export-layout">'
+            '<strong>Mise en page cartographique</strong>'
+            '<small>Titre, légende, Nord, échelle, coordonnées, auteur &amp; projection</small>'
+            '</button>'
+            '<button type="button" class="export-menu-item" id="btn-export-raw">'
+            '<strong>Capture rapide de la carte</strong>'
+            '<small>Vue carte seule sans marges ni légende</small>'
+            '</button>'
+            '</div>'
+            '</div>'
+            if getattr(config, "enable_export_png", True)
+            else ""
+        )
+        theme_toggle_btn_html = (
+            f'<button type="button" class="icon-btn" id="btn-theme-toggle" title="Basculer mode clair / sombre" aria-label="Thème clair ou sombre">{svg_moon}</button>'
+            if getattr(config, "enable_theme_toggle", True)
+            else ""
+        )
+        fullscreen_btn_html = (
+            f'<button type="button" class="icon-btn" id="btn-fullscreen" title="Mode plein écran" aria-label="Plein écran">{svg_expand}</button>'
+            if getattr(config, "enable_fullscreen", True)
+            else ""
+        )
+
         embedded_scripts_html = "\n".join(
             f'  <script src="{html.escape(src, quote=True)}"></script>'
             for src in (embedded_js_scripts or [])
@@ -382,13 +531,13 @@ class WebGISBuilder:
         v_qs = f"?v={html.escape(build_version, quote=True)}" if build_version else ""
 
         return f"""<!DOCTYPE html>
-<html lang="fr">
+<html lang="fr"{html_class} data-theme="{ui_theme}" data-font-scale="{font_scale}" data-sidebar-pos="{sidebar_pos}" data-engine="{engine}" style="{html_style}">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <title>{safe_title}</title>
-  <link rel="stylesheet" href="{MAPLIBRE_CSS_URL}" />
+  <link rel="stylesheet" href="{map_css_url}" />
   <link rel="stylesheet" href="style.css{v_qs}" />
 </head>
 <body>
@@ -402,6 +551,7 @@ class WebGISBuilder:
           {subtitle_html}
         </div>
       </div>
+      {info_btn_html}
     </div>
 
     <div class="topbar-center">
@@ -410,9 +560,21 @@ class WebGISBuilder:
 
     <div class="topbar-right">
       {measure_html}
-      <select id="basemap-select" class="basemap-select" title="Fond de carte">
+      {attr_table_btn_html}
+      <div class="basemap-picker-wrap">
+        <button type="button" id="btn-basemap-picker" class="tool-btn" title="Changer le fond de carte">{svg_layers}<span>Fonds</span></button>
+        <div class="basemap-gallery hidden" id="basemap-gallery">
+          <div class="basemap-gallery-title">Fond de carte</div>
+          <div class="basemap-gallery-grid">{basemap_gallery_cards}</div>
+        </div>
+      </div>
+      <select id="basemap-select" class="basemap-select sr-sync" aria-label="Fond de carte" title="Fond de carte">
         {basemap_options}
       </select>
+      {tilt_3d_btn_html}
+      {export_png_btn_html}
+      {theme_toggle_btn_html}
+      {fullscreen_btn_html}
       <button type="button" id="btn-zoom-all" class="tool-btn" title="Recentrer sur l'emprise du projet">{svg_target}<span>Emprise</span></button>
       {mobile_search_btn_html}
       <button type="button" id="btn-zoom-all-mobile" class="icon-btn mobile-only" aria-label="Recentrer" title="Recentrer sur l'emprise">{svg_target}</button>
@@ -425,11 +587,17 @@ class WebGISBuilder:
     <div class="sidebar-backdrop hidden" id="sidebar-backdrop"></div>
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-header">
-        <span>Couches &amp; Légende</span>
+        <div class="sidebar-title-group">
+          <span>Couches &amp; Légende</span>
+          <span class="sidebar-count-badge" id="sidebar-layer-count">0</span>
+        </div>
         <div class="sidebar-header-actions">
           <span class="badge-mode" id="mode-badge">—</span>
           <button type="button" id="sidebar-close" class="icon-btn mobile-only" aria-label="Fermer le panneau">{svg_close}</button>
         </div>
+      </div>
+      <div class="sidebar-filter-bar hidden" id="sidebar-filter-bar">
+        <input type="search" id="layer-filter-input" class="layer-filter-input" placeholder="Filtrer les couches..." autocomplete="off" />
       </div>
       <div class="sidebar-subbar hidden" id="sidebar-subbar">
         <span class="sidebar-subbar-hint">Glisser ou ↑↓ pour ordonner</span>
@@ -446,14 +614,17 @@ class WebGISBuilder:
         </select>
         <div class="mobile-tool-row">
           {mobile_measure_btns}
+          {mobile_extra_btns}
           <button type="button" class="tool-btn" id="btn-zoom-all-drawer">{svg_target}<span>Emprise</span></button>
         </div>
       </div>
       <div class="sidebar-body" id="layer-tree"></div>
+      <div class="sidebar-resizer" id="sidebar-resizer" role="separator" aria-orientation="vertical" title="Glisser pour ajuster la largeur du panneau (double-clic : réinitialiser)"></div>
     </aside>
 
     <section class="map-wrap">
       <div id="map"></div>
+      {info_popover_html}
       <div class="measure-banner hidden" id="measure-banner">
         <span id="measure-value">Cliquez sur la carte pour commencer la mesure...</span>
         <span class="measure-hint">(Double-clic ou × pour terminer)</span>
@@ -466,11 +637,42 @@ class WebGISBuilder:
         <span class="footer-sep" aria-hidden="true">·</span>
         <a id="btn-about-docs" href="{safe_docs_url}" target="_blank" rel="noopener noreferrer" title="Documentation &amp; fonctionnalités GeoSync Studio">En savoir plus ↗</a>
       </div>
+
+      <aside class="inspector-panel hidden" id="inspector-panel" aria-label="Inspecteur d'entité">
+        <div class="inspector-top">
+          <span class="inspector-top-title">Détails de l'entité</span>
+          <button type="button" id="inspector-close" class="icon-btn" aria-label="Fermer l'inspecteur" title="Fermer">{svg_close}</button>
+        </div>
+        <div class="inspector-body" id="inspector-body"></div>
+      </aside>
+
+      <div class="attr-drawer hidden" id="attr-drawer" aria-label="Table attributaire">
+        <div class="attr-resizer" id="attr-resizer" role="separator" aria-orientation="horizontal" title="Glisser vers le haut ou le bas pour redimensionner la table (double-clic : agrandir / réduire)"></div>
+        <div class="attr-drawer-bar">
+          <div class="attr-drawer-left">
+            <strong>Table attributaire</strong>
+            <select id="attr-layer-select" class="attr-layer-select" aria-label="Couche à afficher"></select>
+            <span class="attr-count-lbl" id="attr-count-lbl">0 entité</span>
+          </div>
+          <div class="attr-drawer-right">
+            <input type="search" id="attr-search-input" class="attr-search-input" placeholder="Filtrer les lignes..." autocomplete="off" />
+            <button type="button" id="attr-export-csv" class="tool-btn">Exporter CSV</button>
+            <button type="button" id="attr-expand" class="icon-btn" aria-label="Agrandir ou réduire la table" title="Agrandir / Réduire la table">{svg_resize_v}</button>
+            <button type="button" id="attr-close" class="icon-btn" aria-label="Fermer la table" title="Fermer">{svg_close}</button>
+          </div>
+        </div>
+        <div class="attr-table-wrap">
+          <table class="attr-table">
+            <thead id="attr-table-head"></thead>
+            <tbody id="attr-table-body"></tbody>
+          </table>
+        </div>
+      </div>
     </section>
   </main>
 
   <script src="config.js"></script>{embedded_scripts_html}
-  <script src="{MAPLIBRE_JS_URL}"></script>
+  <script src="{map_js_url}"></script>
   <script src="app.js{v_qs}"></script>
 </body>
 </html>
@@ -481,13 +683,107 @@ class WebGISBuilder:
         return """:root {
   --bg: #F1F5F9;
   --surface: #FFFFFF;
+  --surface-subtle: #F8FAFC;
+  --surface-glass: rgba(255, 255, 255, 0.90);
   --border: #E2E8F0;
+  --border-strong: #CBD5E1;
   --text: #0F172A;
+  --text-secondary: #334155;
   --muted: #64748B;
-  --primary: #1E40AF;
+  --primary: #2563EB;
   --primary-hover: #1D4ED8;
+  --primary-soft: rgba(37, 99, 235, 0.11);
+  --primary-ring: rgba(37, 99, 235, 0.20);
   --emerald: #10B981;
-  --shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
+  --shadow: 0 4px 18px rgba(15, 23, 42, 0.08);
+  --shadow-lg: 0 14px 34px rgba(15, 23, 42, 0.16);
+  --font-scale: 1;
+  --sidebar-w: 380px;
+  --attr-h: 290px;
+}
+
+html[data-font-scale="large"] {
+  --font-scale: 1.13;
+}
+
+html.dark-mode,
+html[data-theme="dark"] {
+  --bg: #0B1120;
+  --surface: #1E293B;
+  --surface-subtle: #0F172A;
+  --surface-glass: rgba(30, 41, 59, 0.92);
+  --border: #334155;
+  --border-strong: #475569;
+  --text: #F1F5F9;
+  --text-secondary: #CBD5E1;
+  --muted: #94A3B8;
+  --shadow: 0 4px 20px rgba(0, 0, 0, 0.35);
+  --shadow-lg: 0 16px 38px rgba(0, 0, 0, 0.48);
+}
+
+html[data-theme="editorial"] .topbar {
+  background: linear-gradient(135deg, var(--surface) 0%, var(--surface-subtle) 100%);
+  border-top-width: 4px;
+}
+
+html[data-sidebar-pos="right"] .workspace {
+  flex-direction: row-reverse;
+}
+html[data-sidebar-pos="right"] .sidebar {
+  border-right: none;
+  border-left: 1px solid var(--border);
+}
+html[data-sidebar-pos="right"] .sidebar.collapsed {
+  margin-left: 0;
+  margin-right: calc(var(--sidebar-w) * -1);
+}
+
+html[data-theme="floating"] .topbar {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: var(--shadow-lg);
+}
+html[data-theme="floating"] .workspace {
+  height: 100%;
+}
+html[data-theme="floating"] .sidebar {
+  position: fixed;
+  top: 78px;
+  bottom: 14px;
+  left: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+  transition: transform 0.24s ease, opacity 0.2s ease;
+}
+html[data-theme="floating"][data-sidebar-pos="right"] .sidebar {
+  left: auto;
+  right: 12px;
+}
+html[data-theme="floating"] .sidebar.collapsed {
+  margin-left: 0;
+  margin-right: 0;
+  transform: translateX(-110%);
+  opacity: 0;
+  pointer-events: none;
+}
+html[data-theme="floating"][data-sidebar-pos="right"] .sidebar.collapsed {
+  transform: translateX(110%);
+}
+html[data-theme="floating"] .maplibregl-ctrl-top-right,
+html[data-theme="floating"] .leaflet-top.leaflet-right {
+  top: 68px;
 }
 
 * { box-sizing: border-box; }
@@ -496,9 +792,11 @@ html, body {
   padding: 0;
   height: 100%;
   height: 100dvh;
-  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  font-size: calc(13.5px * var(--font-scale));
   color: var(--text);
   background: var(--bg);
+  -webkit-font-smoothing: antialiased;
 }
 
 body {
@@ -507,12 +805,19 @@ body {
   overflow: hidden;
 }
 
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 99px; }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+* { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+
 .hidden { display: none !important; }
 .mobile-only { display: none !important; }
+.sr-sync { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 
 .topbar {
-  height: 54px;
-  min-height: 54px;
+  height: 58px;
+  min-height: 58px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   border-top: 3px solid var(--primary);
@@ -520,98 +825,109 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 0 12px;
+  padding: 0 14px;
   z-index: 30;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
 }
 
 .topbar-left {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   min-width: 0;
-  flex: 1;
+  flex: 0 1 auto;
+  max-width: 340px;
 }
 
 .topbar-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-shrink: 0;
 }
 
 .topbar-center {
-  flex: 1;
-  max-width: 380px;
-  min-width: 140px;
+  flex: 1 1 220px;
+  max-width: 440px;
+  min-width: 150px;
+  margin: 0 auto;
 }
 
 .brand-wrap {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   min-width: 0;
 }
 
 .brand-dot {
-  width: 10px;
-  height: 10px;
+  width: 11px;
+  height: 11px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #1D4ED8, #10B981);
+  background: linear-gradient(135deg, var(--primary), var(--emerald));
+  box-shadow: 0 0 0 3px var(--primary-soft);
   flex-shrink: 0;
 }
 
-.brand-titles {
-  min-width: 0;
-}
+.brand-titles { min-width: 0; }
 
 .brand-titles h1 {
   margin: 0;
-  font-size: 14px;
-  font-weight: 700;
+  font-size: calc(15px * var(--font-scale));
+  font-weight: 750;
   line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  letter-spacing: -0.01em;
+}
+
+.brand-sub {
+  display: block;
+  font-size: calc(11.5px * var(--font-scale));
+  color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.brand-sub {
-  display: block;
-  font-size: 11px;
-  color: var(--muted);
-}
-
 .icon-btn, .tool-btn, .primary-btn, .basemap-select {
-  height: 32px;
-  border-radius: 7px;
-  font-size: 12px;
+  height: 34px;
+  border-radius: 8px;
+  font-size: calc(12.5px * var(--font-scale));
   font-weight: 600;
   cursor: pointer;
-  border: 1px solid #CBD5E1;
+  border: 1px solid var(--border-strong);
   background: var(--surface);
   color: var(--text);
-  padding: 0 10px;
+  padding: 0 11px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+  gap: 6px;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .icon-btn {
-  width: 32px;
+  width: 34px;
   padding: 0;
+  flex-shrink: 0;
 }
 
-.tool-btn:hover, .icon-btn:hover { background: #F8FAFC; border-color: #94A3B8; }
-.tool-btn.active {
-  background: #EFF6FF;
+.tool-btn:hover, .icon-btn:hover {
+  background: var(--surface-subtle);
+  border-color: var(--muted);
+}
+.tool-btn.active, .icon-btn.active {
+  background: var(--primary-soft);
   border-color: var(--primary);
   color: var(--primary);
 }
 
 .primary-btn {
   background: var(--primary);
-  border-color: #1E3A8A;
+  border-color: var(--primary);
   color: #FFFFFF;
 }
 .primary-btn:hover { background: var(--primary-hover); }
@@ -619,7 +935,7 @@ body {
 .loading-bar {
   height: 3px;
   width: 100%;
-  background: #E2E8F0;
+  background: var(--border);
   position: relative;
   overflow: hidden;
   z-index: 31;
@@ -627,14 +943,14 @@ body {
 .loading-bar-fill {
   height: 100%;
   width: 0%;
-  background: linear-gradient(90deg, #1D4ED8, #10B981);
+  background: linear-gradient(90deg, var(--primary), var(--emerald));
   transition: width 0.25s ease;
 }
 
 .tool-group {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
 }
 
 .search-box {
@@ -644,7 +960,7 @@ body {
 
 .search-icon {
   position: absolute;
-  left: 9px;
+  left: 11px;
   top: 50%;
   transform: translateY(-50%);
   color: var(--muted);
@@ -654,51 +970,154 @@ body {
 
 .search-box input {
   width: 100%;
-  height: 32px;
-  border: 1px solid #CBD5E1;
-  border-radius: 7px;
-  padding: 0 10px 0 29px;
-  font-size: 12px;
+  height: 34px;
+  border: 1px solid var(--border-strong);
+  border-radius: 99px;
+  background: var(--surface-subtle);
+  color: var(--text);
+  padding: 0 12px 0 32px;
+  font-size: calc(13px * var(--font-scale));
   outline: none;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
 }
 .search-box input:focus {
+  background: var(--surface);
   border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgba(30, 64, 175, 0.14);
+  box-shadow: 0 0 0 3px var(--primary-ring);
 }
 
 .search-results {
   position: absolute;
-  top: 36px;
+  top: 40px;
   left: 0;
   right: 0;
-  max-height: 240px;
+  max-height: 280px;
   overflow-y: auto;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 6px;
-  box-shadow: var(--shadow);
-  z-index: 40;
+  border-radius: 10px;
+  box-shadow: var(--shadow-lg);
+  z-index: 45;
 }
 
 .search-item {
-  padding: 7px 10px;
-  font-size: 12px;
+  padding: 9px 12px;
+  font-size: calc(13px * var(--font-scale));
   cursor: pointer;
-  border-bottom: 1px solid #F1F5F9;
+  border-bottom: 1px solid var(--border);
 }
-.search-item:hover { background: #EFF6FF; }
-.search-item small { display: block; color: var(--muted); font-size: 11px; }
+.search-item:last-child { border-bottom: none; }
+.search-item:hover { background: var(--primary-soft); }
+.search-item small { display: block; color: var(--muted); font-size: calc(11.5px * var(--font-scale)); margin-top: 2px; }
+
+.basemap-picker-wrap, .export-picker-wrap { position: relative; }
+.export-menu {
+  position: absolute;
+  top: 42px;
+  right: 0;
+  width: 276px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px;
+  box-shadow: var(--shadow-lg);
+  z-index: 46;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.export-menu-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  padding: 2px 4px;
+}
+.export-menu-item {
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 8px 10px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+.export-menu-item:hover {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+.export-menu-item strong { font-size: 12.5px; color: var(--text); }
+.export-menu-item small { font-size: 11px; color: var(--muted); line-height: 1.3; }
+.basemap-gallery {
+  position: absolute;
+  top: 42px;
+  right: 0;
+  width: 312px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px;
+  box-shadow: var(--shadow-lg);
+  z-index: 45;
+}
+.basemap-gallery-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+.basemap-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 7px;
+}
+.bm-card {
+  border: 1.5px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.12s ease;
+}
+.bm-card:hover { border-color: var(--primary); transform: translateY(-1px); }
+.bm-card.active { border-color: var(--primary); background: var(--primary-soft); color: var(--primary); }
+.bm-thumb {
+  width: 100%;
+  height: 30px;
+  border-radius: 5px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+}
+.bm-thumb-osm { background: linear-gradient(135deg, #E0F2FE 0%, #DCFCE7 48%, #FEF3C7 100%); }
+.bm-thumb-streets { background: linear-gradient(135deg, #F8FAFC 0%, #FDE68A 55%, #BFDBFE 100%); }
+.bm-thumb-positron { background: linear-gradient(135deg, #F8FAFC 0%, #E2E8F0 100%); }
+.bm-thumb-dark { background: linear-gradient(135deg, #0F172A 0%, #334155 100%); }
+.bm-thumb-topo { background: linear-gradient(135deg, #ECFCCB 0%, #D9F99D 50%, #FDE68A 100%); }
+.bm-thumb-sat { background: linear-gradient(135deg, #064E3B 0%, #1E3A8A 60%, #111827 100%); }
+.bm-thumb-none { background: repeating-linear-gradient(45deg, #F1F5F9, #F1F5F9 6px, #E2E8F0 6px, #E2E8F0 12px); }
 
 .layer-status-pill {
-  font-size: 10px;
-  font-weight: 600;
+  font-size: 10.5px;
+  font-weight: 700;
   color: var(--primary);
-  background: #EFF6FF;
-  border: 1px solid #BFDBFE;
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-ring);
   border-radius: 99px;
-  padding: 1px 6px;
-  margin-left: 4px;
+  padding: 1px 7px;
   flex-shrink: 0;
 }
 
@@ -710,38 +1129,85 @@ body {
 }
 
 .sidebar {
-  width: 300px;
-  min-width: 260px;
-  max-width: 85vw;
+  width: var(--sidebar-w);
+  min-width: 240px;
+  max-width: min(640px, 88vw);
+  position: relative;
+  flex-shrink: 0;
   background: var(--surface);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   z-index: 25;
-  transition: transform 0.22s ease, margin-left 0.22s ease;
+  transition: transform 0.22s ease, margin-left 0.22s ease, margin-right 0.22s ease;
 }
 
-.sidebar.collapsed { margin-left: -300px; }
+.sidebar.collapsed { margin-left: calc(var(--sidebar-w) * -1); }
+.sidebar.resizing, .attr-drawer.resizing { transition: none !important; user-select: none; }
+
+.sidebar-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 10px;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+html[data-sidebar-pos="right"] .sidebar-resizer { right: auto; left: 0; }
+.sidebar-resizer::after {
+  content: "";
+  width: 4px;
+  height: 44px;
+  border-radius: 99px;
+  background: var(--border-strong);
+  transition: background-color 0.14s ease, height 0.14s ease;
+}
+.sidebar-resizer:hover::after, .sidebar-resizer.dragging::after {
+  background: var(--primary);
+  height: 64px;
+}
+.sidebar.collapsed .sidebar-resizer { display: none; }
 
 .sidebar-backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(15, 23, 42, 0.36);
+  background: rgba(15, 23, 42, 0.42);
+  backdrop-filter: blur(2px);
   z-index: 22;
 }
 
 .sidebar-header {
-  padding: 10px 12px;
+  padding: 12px 14px;
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 12.5px;
-  font-weight: 700;
+  font-size: calc(14px * var(--font-scale));
+  font-weight: 750;
 }
 
-.sidebar-header > span { white-space: nowrap; }
+.sidebar-title-group {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+
+.sidebar-count-badge {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  padding: 1px 7px;
+}
 
 .sidebar-header-actions {
   display: flex;
@@ -750,9 +1216,30 @@ body {
   flex-shrink: 0;
 }
 
+.sidebar-filter-bar {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+.layer-filter-input {
+  width: 100%;
+  height: 31px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  padding: 0 10px;
+  font-size: calc(12.5px * var(--font-scale));
+  outline: none;
+}
+.layer-filter-input:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--primary-ring);
+}
+
 .sidebar-subbar {
-  padding: 5px 12px;
-  background: #F8FAFC;
+  padding: 6px 12px;
+  background: var(--surface-subtle);
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
@@ -761,7 +1248,7 @@ body {
 }
 
 .sidebar-subbar-hint {
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--muted);
   white-space: nowrap;
 }
@@ -781,7 +1268,7 @@ body {
 .mobile-controls-panel {
   padding: 10px 12px;
   border-bottom: 1px solid var(--border);
-  background: #F8FAFC;
+  background: var(--surface-subtle);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -797,13 +1284,13 @@ body {
 
 .basemap-select-mobile {
   width: 100%;
-  height: 34px;
-  border-radius: 6px;
-  border: 1px solid #CBD5E1;
+  height: 36px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
   background: var(--surface);
   color: var(--text);
   padding: 0 10px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
 }
 
@@ -815,7 +1302,7 @@ body {
 
 .mobile-tool-row .tool-btn {
   flex: 1 1 auto;
-  min-height: 32px;
+  min-height: 34px;
 }
 
 .measure-close-btn {
@@ -823,38 +1310,37 @@ body {
   background: rgba(255, 255, 255, 0.14);
   color: #FFFFFF;
   border-radius: 99px;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   cursor: pointer;
-  font-size: 11px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
 
 .sidebar-action-btn {
-  font-size: 10.5px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--primary);
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 4px;
-  padding: 2px 6px;
+  border-radius: 6px;
+  padding: 3px 8px;
   cursor: pointer;
 }
-.sidebar-action-btn:hover { background: #EFF6FF; border-color: #BFDBFE; }
+.sidebar-action-btn:hover { background: var(--primary-soft); border-color: var(--primary-ring); }
 
 .sidebar-theme-bar {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 12px;
+  padding: 7px 12px;
   border-bottom: 1px solid var(--border);
-  background: #F8FAFC;
+  background: var(--surface-subtle);
 }
 .sidebar-theme-lbl {
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 700;
   color: var(--muted);
   white-space: nowrap;
@@ -862,24 +1348,24 @@ body {
 .theme-select {
   flex: 1;
   min-width: 0;
-  height: 28px;
-  border-radius: 5px;
-  border: 1px solid #CBD5E1;
+  height: 30px;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
   background: var(--surface);
   color: var(--text);
-  font-size: 12px;
+  font-size: calc(12.5px * var(--font-scale));
   font-weight: 600;
   padding: 0 8px;
 }
 
 .badge-mode {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   padding: 3px 9px;
   border-radius: 99px;
-  background: #EFF6FF;
+  background: var(--primary-soft);
   color: var(--primary);
-  border: 1px solid #BFDBFE;
+  border: 1px solid var(--primary-ring);
   white-space: nowrap;
   flex-shrink: 0;
   line-height: 1.3;
@@ -888,34 +1374,49 @@ body {
 .sidebar-body {
   flex: 1;
   overflow-y: auto;
-  padding: 10px;
-  background: #F8FAFC;
+  padding: 10px 11px;
+  background: var(--surface-subtle);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 9px;
 }
 
 .group-header {
-  font-size: 11px;
-  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  padding: 6px 4px 4px 4px;
+  font-size: 11.5px;
+  font-weight: 750;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.05em;
   color: var(--muted);
-  margin-top: 6px;
+  margin-top: 4px;
+  cursor: pointer;
 }
+.group-header:hover { color: var(--text); }
+.group-caret { font-size: 12px; }
 
 .layer-card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 9px 10px;
+  border-radius: 11px;
+  padding: 10px 11px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-  transition: border-color 0.15s ease, opacity 0.15s ease;
+  gap: 8px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  transition: border-color 0.15s ease, opacity 0.15s ease, box-shadow 0.15s ease;
 }
-.layer-card:hover { border-color: #CBD5E1; }
+.layer-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.06);
+}
+.layer-card.is-hidden-layer { opacity: 0.68; }
 .layer-card.dragging {
   opacity: 0.45;
   border-style: dashed;
@@ -926,66 +1427,84 @@ body {
 
 .layer-drag-handle {
   cursor: grab;
-  color: #94A3B8;
+  color: var(--muted);
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
   padding: 2px 1px;
 }
-.layer-drag-handle:hover { color: #475569; }
+.layer-drag-handle:hover { color: var(--text); }
 .layer-drag-handle:active { cursor: grabbing; }
 
 .layer-actions {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
   flex-shrink: 0;
 }
 
-.layer-order-btn {
-  border: 1px solid #CBD5E1;
-  background: #FFFFFF;
-  border-radius: 4px;
-  width: 22px;
-  height: 22px;
+.layer-order-btn, .layer-card-btn, .layer-zoom-btn {
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  border-radius: 5px;
+  width: 21px;
+  height: 21px;
   padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  color: #475569;
+  color: var(--text-secondary);
+  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
 }
-.layer-order-btn:hover:not(:disabled) {
-  background: #EFF6FF;
+.layer-zoom-btn { color: var(--primary); }
+.layer-order-btn:hover:not(:disabled),
+.layer-card-btn:hover,
+.layer-card-btn.active,
+.layer-zoom-btn:hover {
+  background: var(--primary-soft);
   color: var(--primary);
-  border-color: #93C5FD;
+  border-color: var(--primary-ring);
 }
-.layer-order-btn:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
+.layer-order-btn:disabled { opacity: 0.35; cursor: default; }
 
 .layer-count-pill {
-  font-size: 10px;
-  font-weight: 600;
+  font-size: 10.5px;
+  font-weight: 700;
   color: var(--muted);
-  background: #F1F5F9;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
   border-radius: 99px;
   padding: 1px 6px;
   flex-shrink: 0;
 }
 
+.legend-bar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
 .legend-toggle-btn {
-  align-self: flex-start;
   background: transparent;
   border: none;
   color: var(--primary);
-  font-size: 11px;
+  font-size: calc(12px * var(--font-scale));
   font-weight: 600;
   padding: 2px 0;
   cursor: pointer;
 }
 .legend-toggle-btn:hover { text-decoration: underline; }
+.legend-reset-filter {
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-ring);
+  color: var(--primary);
+  border-radius: 99px;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  cursor: pointer;
+}
 
 .layer-row {
   display: flex;
@@ -997,58 +1516,117 @@ body {
 .layer-check {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-  font-weight: 600;
+  gap: 8px;
+  font-size: calc(13.5px * var(--font-scale));
+  font-weight: 650;
   cursor: pointer;
   flex: 1;
   min-width: 0;
 }
 
-.layer-check span {
+.layer-name-txt {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.28;
+  word-break: normal;
+  overflow-wrap: break-word;
 }
 
-.layer-zoom-btn {
-  border: 1px solid #CBD5E1;
-  background: #FFFFFF;
-  border-radius: 4px;
-  font-size: 11px;
-  padding: 2px 6px;
-  cursor: pointer;
-  color: var(--primary);
+.layer-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 30px;
+  height: 17px;
+  flex-shrink: 0;
 }
-.layer-zoom-btn:hover { background: #EFF6FF; }
+.layer-switch input {
+  position: absolute;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+.layer-switch-track {
+  width: 30px;
+  height: 17px;
+  border-radius: 99px;
+  background: var(--border-strong);
+  transition: background-color 0.16s ease;
+  position: relative;
+}
+.layer-switch-track::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #FFFFFF;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+  transition: transform 0.16s ease;
+}
+.layer-switch input:checked + .layer-switch-track {
+  background: var(--primary);
+}
+.layer-switch input:checked + .layer-switch-track::after {
+  transform: translateX(13px);
+}
 
 .opacity-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--muted);
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: var(--surface-subtle);
 }
-.opacity-row input[type="range"] { flex: 1; accent-color: var(--primary); }
+.opacity-row input[type="range"] { flex: 1; accent-color: var(--primary); cursor: pointer; }
+.op-val { min-width: 34px; text-align: right; font-weight: 600; color: var(--text-secondary); }
 
 .legend-box {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding-top: 4px;
+  padding-top: 6px;
   border-top: 1px dashed var(--border);
 }
 
 .legend-item {
   display: flex;
   align-items: center;
-  gap: 7px;
-  font-size: 11px;
-  color: #334155;
+  gap: 8px;
+  font-size: calc(12.2px * var(--font-scale));
+  color: var(--text-secondary);
+  line-height: 1.3;
 }
+.legend-filterable {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 3px 5px;
+  cursor: pointer;
+  transition: background-color 0.12s ease, opacity 0.12s ease, border-color 0.12s ease;
+}
+.legend-filterable:hover { background: var(--surface-subtle); }
+.legend-filterable.active {
+  background: var(--primary-soft);
+  border-color: var(--primary-ring);
+  color: var(--primary);
+  font-weight: 650;
+}
+.legend-filterable.dimmed { opacity: 0.45; }
 
 .legend-swatch {
-  width: 16px;
+  width: 17px;
   height: 14px;
   border-radius: 3px;
   flex-shrink: 0;
@@ -1070,91 +1648,177 @@ body {
   max-width: 100%;
   height: auto;
   align-self: flex-start;
-  border-radius: 3px;
+  border-radius: 4px;
 }
 
 .map-wrap {
   flex: 1;
   position: relative;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 #map {
+  flex: 1;
   width: 100%;
   height: 100%;
-  background: #E2E8F0;
+  position: relative;
+  z-index: 1;
+  isolation: isolate;
+  background: var(--bg);
+}
+
+.leaflet-tooltip.leaflet-gs-label {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  pointer-events: none;
+  white-space: nowrap;
+  line-height: 1.1;
+}
+.leaflet-tooltip.leaflet-gs-label::before { display: none !important; }
+.leaflet-gs-div-label {
+  background: transparent;
+  border: none;
+  pointer-events: none;
+}
+.leaflet-gs-div-label span {
+  display: inline-block;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+  line-height: 1.15;
 }
 
 .measure-banner {
   position: absolute;
-  top: 12px;
+  top: 14px;
   left: 50%;
   transform: translateX(-50%);
-  background: rgba(15, 23, 42, 0.9);
+  background: rgba(15, 23, 42, 0.92);
   color: #FFFFFF;
-  padding: 7px 14px;
+  padding: 8px 15px;
   border-radius: 99px;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
   display: flex;
   align-items: center;
-  gap: 8px;
-  z-index: 12;
+  gap: 9px;
+  box-shadow: var(--shadow-lg);
+  z-index: 15;
 }
-.measure-hint { font-weight: 400; color: #CBD5E1; font-size: 11px; }
+.measure-hint { font-weight: 400; color: #CBD5E1; font-size: 11.5px; }
 
 .sync-toast {
   position: absolute;
-  top: 12px;
-  right: 12px;
+  top: 14px;
+  right: 54px;
   background: #ECFDF5;
   color: #065F46;
   border: 1px solid #6EE7B7;
-  border-radius: 6px;
-  padding: 6px 12px;
-  font-size: 12px;
+  border-radius: 8px;
+  padding: 7px 13px;
+  font-size: 12.5px;
   font-weight: 600;
   box-shadow: var(--shadow);
-  z-index: 12;
+  z-index: 20;
 }
+
+.info-popover {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  width: min(350px, calc(100vw - 24px));
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 13px 15px;
+  box-shadow: var(--shadow-lg);
+  z-index: 26;
+}
+html[data-theme="floating"] .info-popover { top: 76px; }
+.info-popover-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14.5px;
+  margin-bottom: 8px;
+  color: var(--primary);
+}
+.info-close-btn {
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--muted);
+  border-radius: 6px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.info-close-btn:hover { color: var(--primary); border-color: var(--primary); }
+.info-popover-desc { margin: 0 0 10px 0; font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
+.info-popover-meta-grid {
+  display: grid;
+  gap: 5px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+  font-size: 12.5px;
+}
+.info-popover-meta-grid > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.info-popover-meta-grid span { color: var(--muted); }
+.info-popover-meta-grid strong { color: var(--text); text-align: right; }
+.info-popover-meta { font-size: 12px; color: var(--muted); }
 
 .coords-bar {
   position: absolute;
-  bottom: 10px;
-  left: 10px;
-  background: rgba(255, 255, 255, 0.86);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  border: 1px solid rgba(203, 213, 225, 0.9);
-  border-radius: 7px;
-  padding: 4px 10px;
-  font-size: 11px;
+  bottom: 12px;
+  left: 12px;
+  background: var(--surface-glass);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 5px 11px;
+  font-size: 11.5px;
   font-family: Consolas, monospace;
-  color: #334155;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+  color: var(--text-secondary);
+  box-shadow: var(--shadow);
   z-index: 10;
 }
+
 .geosync-footer {
   position: absolute;
-  bottom: 10px;
+  bottom: 12px;
   left: 50%;
   transform: translateX(-50%);
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  border: 1px solid rgba(203, 213, 225, 0.9);
-  border-radius: 7px;
-  padding: 4px 10px;
-  font-size: 11px;
-  color: #334155;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+  background: var(--surface-glass);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 5px 11px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  box-shadow: var(--shadow);
   z-index: 10;
   white-space: nowrap;
 }
-.geosync-footer .footer-sep { color: #94A3B8; }
+.geosync-footer .footer-sep { color: var(--muted); }
 .geosync-footer a {
   color: var(--primary);
   font-weight: 600;
@@ -1162,78 +1826,391 @@ body {
 }
 .geosync-footer a:hover { text-decoration: underline; }
 
-.maplibregl-popup-content {
-  border-radius: 10px;
-  padding: 10px 12px;
-  box-shadow: 0 10px 25px rgba(15, 23, 42, 0.16);
+/* --- Redesigned Popups & Inspector --- */
+.maplibregl-popup-content,
+.gs-leaflet-popup .leaflet-popup-content-wrapper {
+  border-radius: 14px;
+  padding: 0;
+  overflow: hidden;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-lg);
   border: 1px solid var(--border);
 }
+.gs-leaflet-popup .leaflet-popup-content {
+  margin: 0;
+  width: auto !important;
+}
+.maplibregl-popup-tip { border-top-color: var(--surface) !important; }
+.gs-leaflet-popup .leaflet-popup-tip { background: var(--surface); }
 
-.popup-wrap { max-width: min(270px, 80vw); }
-.popup-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-bottom: 6px;
-  margin-bottom: 6px;
-  border-bottom: 1px solid var(--border);
-}
-.popup-title { font-size: 12.5px; font-weight: 700; color: var(--primary); }
-.popup-pager { display: flex; align-items: center; gap: 4px; font-size: 11px; }
-.popup-pager button {
-  border: 1px solid #CBD5E1;
-  background: #FFF;
-  border-radius: 4px;
+.maplibregl-popup-close-button,
+.gs-leaflet-popup .leaflet-popup-close-button {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 17px;
+  line-height: 26px;
+  text-align: center;
+  padding: 0;
   cursor: pointer;
-  padding: 1px 6px;
+  z-index: 4;
+  transition: background-color 0.12s ease, color 0.12s ease;
 }
+.maplibregl-popup-close-button:hover,
+.gs-leaflet-popup .leaflet-popup-close-button:hover {
+  background: var(--primary-soft);
+  color: var(--primary);
+  border-color: var(--primary-ring);
+}
+
+.popup-wrap {
+  width: min(350px, 86vw);
+  display: flex;
+  flex-direction: column;
+}
+.popup-wrap.popup-in-panel {
+  width: 100%;
+  height: 100%;
+}
+
+.popup-head {
+  padding: 12px 44px 10px 14px;
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.popup-layer-pill {
+  align-self: flex-start;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--primary);
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-ring);
+  border-radius: 99px;
+  padding: 2px 8px;
+}
+
+.popup-hero-title {
+  font-size: calc(15px * var(--font-scale));
+  font-weight: 750;
+  line-height: 1.28;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.popup-body {
+  padding: 6px 12px 10px 12px;
+  max-height: 265px;
+  overflow-y: auto;
+}
+.popup-in-panel .popup-body {
+  flex: 1;
+  max-height: none;
+}
+
 .popup-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 11.5px;
-  max-height: 200px;
-  display: block;
-  overflow-y: auto;
+  font-size: calc(13px * var(--font-scale));
+  line-height: 1.42;
 }
-.popup-table tr:nth-child(even) { background: #F8FAFC; }
+.popup-table tr { border-bottom: 1px solid var(--border); }
+.popup-table tr:last-child { border-bottom: none; }
 .popup-table th, .popup-table td {
   text-align: left;
-  padding: 3px 6px;
-  border-bottom: 1px solid #F1F5F9;
+  padding: 6px 6px;
   vertical-align: top;
   word-break: break-word;
 }
-.popup-table th { color: var(--muted); font-weight: 600; width: 42%; }
+.popup-table th {
+  color: var(--muted);
+  font-weight: 600;
+  width: 40%;
+  font-size: calc(12px * var(--font-scale));
+}
+.popup-table td {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.attr-empty { color: var(--muted); }
+.attr-num { font-variant-numeric: tabular-nums; font-weight: 600; }
+.attr-link { color: var(--primary); font-weight: 600; text-decoration: none; }
+.attr-link:hover { text-decoration: underline; }
+.attr-thumb { max-width: 140px; max-height: 90px; border-radius: 6px; border: 1px solid var(--border); display: block; margin-top: 2px; }
+
+.popup-empty-toggle {
+  margin-top: 6px;
+  background: transparent;
+  border: none;
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 4px;
+  cursor: pointer;
+}
+.popup-empty-toggle:hover { text-decoration: underline; }
+
+.popup-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 12px;
+  background: var(--surface-subtle);
+  border-top: 1px solid var(--border);
+}
+
+.popup-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+.popup-pager button {
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.popup-pager button:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
+
+.popup-foot-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+}
+.popup-foot-btn {
+  height: 27px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text-secondary);
+  border-radius: 7px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.popup-foot-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+
+/* --- Docked Inspector Panel --- */
+.inspector-panel {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  bottom: 12px;
+  width: min(350px, 88vw);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  z-index: 24;
+}
+.inspector-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+.inspector-top-title { font-size: 13px; font-weight: 750; color: var(--text); }
+.inspector-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* --- Bottom Attribute Table Drawer --- */
+.attr-drawer {
+  height: var(--attr-h);
+  min-height: 150px;
+  max-height: 84vh;
+  flex-shrink: 0;
+  position: relative;
+  background: var(--surface);
+  border-top: 2px solid var(--primary);
+  display: flex;
+  flex-direction: column;
+  z-index: 23;
+  box-shadow: 0 -6px 24px rgba(15, 23, 42, 0.12);
+}
+.attr-resizer {
+  height: 12px;
+  width: 100%;
+  cursor: ns-resize;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.attr-resizer::after {
+  content: "";
+  width: 48px;
+  height: 4px;
+  border-radius: 99px;
+  background: var(--border-strong);
+  transition: background-color 0.14s ease, width 0.14s ease;
+}
+.attr-resizer:hover::after, .attr-resizer.dragging::after {
+  background: var(--primary);
+  width: 72px;
+}
+.attr-drawer-bar {
+  padding: 8px 12px;
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.attr-drawer-left, .attr-drawer-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.attr-layer-select {
+  height: 30px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  padding: 0 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.attr-count-lbl {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.attr-search-input {
+  height: 30px;
+  width: 210px;
+  max-width: 55vw;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  padding: 0 10px;
+  font-size: 12.5px;
+  outline: none;
+}
+.attr-table-wrap {
+  flex: 1;
+  overflow: auto;
+}
+.attr-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: calc(12.5px * var(--font-scale));
+}
+.attr-table th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  text-align: left;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  z-index: 2;
+}
+.attr-table th:hover { color: var(--primary); }
+.attr-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attr-table tbody tr { cursor: pointer; }
+.attr-table tbody tr:hover { background: var(--primary-soft); }
+.attr-empty-msg { text-align: center; color: var(--muted); padding: 18px !important; }
+
+@media (max-width: 1120px) {
+  .topbar-left { max-width: 220px; }
+  .topbar-right .tool-btn span { display: none; }
+  .topbar-right .tool-btn { padding: 0 8px; }
+}
 
 @media (max-width: 768px) {
   .mobile-only { display: flex !important; }
   .icon-btn.mobile-only { display: inline-flex !important; }
   .topbar {
-    height: 50px;
-    min-height: 50px;
+    height: 52px;
+    min-height: 52px;
     padding: 0 8px;
     gap: 6px;
   }
-  .topbar-right { gap: 5px; }
+  .topbar-left { max-width: none; flex: 1; }
+  .topbar-right { gap: 4px; }
   .brand-sub { display: none; }
-  .brand-titles h1 { font-size: 13.5px; }
-  .topbar-center, .tool-group, #basemap-select, #btn-zoom-all { display: none !important; }
+  .brand-titles h1 { font-size: 14px; }
+  .topbar-center, .tool-group, .basemap-picker-wrap, .export-picker-wrap, #basemap-select, #btn-zoom-all, #btn-attr-table, #btn-tilt-3d, #btn-export-png, #btn-fullscreen { display: none !important; }
+  .info-popover { left: 8px; right: 8px; width: auto; }
   .sidebar {
     position: absolute;
     top: 0;
     bottom: 0;
     left: 0;
-    width: min(300px, 84vw);
+    width: min(330px, 86vw);
     min-width: 0;
     margin-left: 0 !important;
-    box-shadow: var(--shadow);
+    margin-right: 0 !important;
+    box-shadow: var(--shadow-lg);
     transform: translateX(0);
   }
   .sidebar.collapsed {
     transform: translateX(-105%);
     margin-left: 0 !important;
   }
+  .sidebar-resizer { display: none; }
+  html[data-sidebar-pos="right"] .sidebar { left: 0; right: auto; border-left: none; }
+  html[data-sidebar-pos="right"] .sidebar.collapsed { transform: translateX(-105%); margin-right: 0 !important; }
   .measure-banner {
     max-width: calc(100vw - 24px);
     padding: 6px 10px;
@@ -1241,11 +2218,12 @@ body {
     border-radius: 10px;
   }
   .measure-hint { display: none; }
-  .popup-table { max-height: 150px; }
+  .popup-body { max-height: 190px; }
+  .inspector-panel { left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; max-height: 62vh; }
 }
 
 @media (max-width: 820px) {
-  .geosync-footer { left: 10px; bottom: 40px; transform: none; }
+  .geosync-footer { left: 10px; bottom: 44px; transform: none; }
 }
 
 @media (max-width: 520px) {
@@ -1325,10 +2303,51 @@ body {
   const geojsonCache = new Map();
   const layerMapIds = new Map();
   const layerStatusText = new Map();
+  const layerBaseFilters = new Map();
+  const activeCategoryFilters = new Map();
+  const expandedOpacity = new Set();
+  const collapsedGroups = new Set();
   let currentBasemap = config.default_basemap || "osm";
+  let currentPopup = null;
+
+  function applyAccentColor(hexCol) {
+    const clean = String(hexCol || "").trim();
+    if (!/^#[0-9a-fA-F]{6}$/.test(clean)) return;
+    const rs = document.documentElement.style;
+    rs.setProperty("--primary", clean);
+    rs.setProperty("--primary-hover", clean);
+    const r = parseInt(clean.slice(1, 3), 16);
+    const g = parseInt(clean.slice(3, 5), 16);
+    const b = parseInt(clean.slice(5, 7), 16);
+    rs.setProperty("--primary-soft", "rgba(" + r + "," + g + "," + b + ",0.12)");
+    rs.setProperty("--primary-ring", "rgba(" + r + "," + g + "," + b + ",0.22)");
+  }
+
+  function applyUiPreferences() {
+    const htmlEl = document.documentElement;
+    const theme = config.ui_theme || "modern";
+    htmlEl.setAttribute("data-theme", theme);
+    htmlEl.setAttribute("data-font-scale", config.font_scale || "normal");
+    htmlEl.setAttribute("data-sidebar-pos", config.sidebar_position || "left");
+    htmlEl.setAttribute("data-engine", "maplibre");
+    if (theme === "dark") htmlEl.classList.add("dark-mode");
+    applyAccentColor(config.accent_color || "#2563EB");
+  }
+  applyUiPreferences();
+
+  function showToast(msg, durationMs) {
+    const toast = document.getElementById("sync-toast");
+    if (!toast) return;
+    toast.textContent = msg;
+    toast.classList.remove("hidden");
+    clearTimeout(window.__geosyncToastTimer);
+    window.__geosyncToastTimer = setTimeout(() => toast.classList.add("hidden"), durationMs || 2600);
+  }
 
   const modeBadge = document.getElementById("mode-badge");
-  modeBadge.textContent = config.mode === "geoserver" ? "GeoServer Live" : "Autonome";
+  if (modeBadge) {
+    modeBadge.textContent = config.mode === "geoserver" ? "GeoServer Live" : "Autonome";
+  }
 
   const basemapSel = document.getElementById("basemap-select");
   const basemapSelMobile = document.getElementById("basemap-select-mobile");
@@ -1432,12 +2451,53 @@ body {
     };
   }
 
+  function parseInitialHash() {
+    try {
+      const h = (window.location.hash || "").replace(/^#/, "");
+      const parts = h.split("/");
+      if (parts.length === 3) {
+        const z = Number(parts[0]), lat = Number(parts[1]), lng = Number(parts[2]);
+        if (Number.isFinite(z) && Number.isFinite(lat) && Number.isFinite(lng) && z >= 0 && z <= 22) {
+          return { center: [lng, lat], zoom: z };
+        }
+      }
+    } catch (_err) {
+      /* ignore invalid hash */
+    }
+    return null;
+  }
+  const initialHashView = parseInitialHash();
+
   const map = new maplibregl.Map({
     container: "map",
     style: buildInitialStyle(),
-    center: [0, 14],
-    zoom: 2,
-    attributionControl: true
+    center: initialHashView ? initialHashView.center : [0, 14],
+    zoom: initialHashView ? initialHashView.zoom : 2,
+    attributionControl: true,
+    preserveDrawingBuffer: true
+  });
+
+  if (initialHashView) {
+    // already framed from URL hash
+  } else {
+    zoomToAll(true);
+  }
+
+  let hashTimer = null;
+  map.on("moveend", () => {
+    clearTimeout(hashTimer);
+    hashTimer = setTimeout(() => {
+      if (window.location.protocol === "file:") return;
+      try {
+        const c = map.getCenter();
+        const nextHash = "#" + map.getZoom().toFixed(2) + "/" + c.lat.toFixed(5) + "/" + c.lng.toFixed(5);
+        if (window.location.hash !== nextHash) {
+          history.replaceState(null, "", nextHash);
+        }
+      } catch (_err) {
+        /* ignore history errors */
+      }
+    }, 350);
   });
 
   map.addControl(new maplibregl.NavigationControl(), "top-right");
@@ -2148,7 +3208,10 @@ body {
           layout: { visibility: vis, "line-join": sl.join || "round", "line-cap": sl.cap || "round" },
           paint: paint
         };
-        if (filterExpr) cfg.filter = filterExpr;
+        if (filterExpr) {
+          cfg.filter = filterExpr;
+          layerBaseFilters.set(sId, filterExpr);
+        }
         map.addLayer(cfg);
         strokeLayerBaseOp.set(sId, baseOp);
         createdIds.push(sId);
@@ -2176,7 +3239,10 @@ body {
           layout: { visibility: vis, "line-join": lineJoin, "line-cap": lineCap },
           paint: { "line-color": pColor, "line-width": pWidth, "line-opacity": pOp }
         };
-        if (filterExpr) cfg.filter = filterExpr;
+        if (filterExpr) {
+          cfg.filter = filterExpr;
+          layerBaseFilters.set(pId, filterExpr);
+        }
         map.addLayer(cfg);
         strokeLayerPassMap.set(pId, pIdx);
         createdIds.push(pId);
@@ -2196,7 +3262,10 @@ body {
       layout: { visibility: vis, "line-join": lineJoin, "line-cap": lineCap },
       paint: paint
     };
-    if (filterExpr) cfg.filter = filterExpr;
+    if (filterExpr) {
+      cfg.filter = filterExpr;
+      layerBaseFilters.set(baseId, filterExpr);
+    }
     map.addLayer(cfg);
     createdIds.push(baseId);
   }
@@ -2275,6 +3344,7 @@ body {
           "fill-opacity": fillOpExpr
         }
       });
+      layerBaseFilters.set(fId, polyFilter);
       createdIds.push(fId);
 
       const allSyms = collectLayerSymbols(layer);
@@ -2294,6 +3364,7 @@ body {
             "fill-opacity": patOpExpr
           }
         });
+        layerBaseFilters.set(patLyrId, polyFilter);
         createdIds.push(patLyrId);
       }
 
@@ -2333,7 +3404,7 @@ body {
         paint: {
           "text-color": st.labels.color || "#0F172A",
           "text-halo-color": st.labels.halo_color || "#FFFFFF",
-          "text-halo-width": Number(st.labels.halo_width || 1.5)
+          "text-halo-width": typeof st.labels.halo_width === "number" ? st.labels.halo_width : 1.5
         }
       });
       createdIds.push(tId);
@@ -2389,6 +3460,62 @@ body {
     }
 
     initMeasureLayers();
+    initHighlightLayers();
+  }
+
+  function initHighlightLayers() {
+    if (!map.getSource("highlight-src")) {
+      map.addSource("highlight-src", {
+        type: "geojson",
+        data: { type: "FeatureCollection", features: [] }
+      });
+    }
+    if (!map.getLayer("highlight-fill")) {
+      map.addLayer({
+        id: "highlight-fill",
+        type: "fill",
+        source: "highlight-src",
+        filter: ["==", ["geometry-type"], "Polygon"],
+        paint: { "fill-color": "#F59E0B", "fill-opacity": 0.25 }
+      });
+    }
+    if (!map.getLayer("highlight-line")) {
+      map.addLayer({
+        id: "highlight-line",
+        type: "line",
+        source: "highlight-src",
+        paint: { "line-color": "#F59E0B", "line-width": 4, "line-opacity": 0.95 }
+      });
+    }
+    if (!map.getLayer("highlight-pt")) {
+      map.addLayer({
+        id: "highlight-pt",
+        type: "circle",
+        source: "highlight-src",
+        filter: ["==", ["geometry-type"], "Point"],
+        paint: {
+          "circle-radius": 9,
+          "circle-color": "#F59E0B",
+          "circle-opacity": 0.85,
+          "circle-stroke-color": "#FFFFFF",
+          "circle-stroke-width": 2.5
+        }
+      });
+    }
+  }
+
+  function clearHighlight() {
+    const src = map.getSource("highlight-src");
+    if (src && typeof src.setData === "function") {
+      src.setData({ type: "FeatureCollection", features: [] });
+    }
+  }
+
+  function highlightFeatureGeometry(geom) {
+    const src = map.getSource("highlight-src");
+    if (!src || typeof src.setData !== "function") return;
+    if (!geom || !geom.type) { clearHighlight(); return; }
+    src.setData({ type: "FeatureCollection", features: [{ type: "Feature", geometry: geom, properties: {} }] });
   }
 
   function applyLayerVisibility(layer, visible) {
@@ -2452,6 +3579,7 @@ body {
     const st = layer.style || {};
     const gType = String(layer.geometry_type || "polygon").toLowerCase();
     const swatchClass = gType.includes("point") ? "point" : gType.includes("line") ? "line" : "polygon";
+    const activeSet = activeCategoryFilters.get(layer.published_name);
 
     function renderSwatchHtml(sym) {
       const s = sym || {};
@@ -2486,9 +3614,14 @@ body {
     const items = [];
     if (st.renderer === "categorized" && Array.isArray(st.categories)) {
       for (const cat of st.categories) {
+        const keyStr = String(cat.value ?? "");
+        const isActive = activeSet && activeSet.has(keyStr);
+        const isDimmed = activeSet && activeSet.size > 0 && !isActive;
         items.push(
-          '<div class="legend-item">' +
-          renderSwatchHtml(cat.symbol) + "<span>" + escapeHtml(cat.label || cat.value) + "</span></div>"
+          '<button type="button" class="legend-item legend-filterable' +
+          (isActive ? " active" : "") + (isDimmed ? " dimmed" : "") +
+          '" data-cat-val="' + escapeHtml(keyStr) + '" title="Cliquer pour filtrer cette catégorie">' +
+          renderSwatchHtml(cat.symbol) + "<span>" + escapeHtml(cat.label || cat.value) + "</span></button>"
         );
       }
     } else if (st.renderer === "graduated" && Array.isArray(st.ranges)) {
@@ -2511,26 +3644,60 @@ body {
         renderSwatchHtml(st.symbol) + "<span>" + escapeHtml(layer.name) + "</span></div>"
       );
     }
-    const collapsedLegend = items.length > 4;
+    const resetBtn = activeSet && activeSet.size > 0
+      ? '<button type="button" class="legend-reset-filter">Réinitialiser filtre</button>'
+      : "";
+    const collapsedLegend = items.length > 5 && !(activeSet && activeSet.size > 0);
     if (collapsedLegend) {
       return (
         '<div class="legend-wrap">' +
-        '<button type="button" class="legend-toggle-btn" data-count="' + items.length + '">Légende (' + items.length + ') ▾</button>' +
+        '<div class="legend-bar-head"><button type="button" class="legend-toggle-btn" data-count="' + items.length + '">Légende (' + items.length + ') ▾</button>' + resetBtn + "</div>" +
         '<div class="legend-box hidden">' + items.join("") + "</div>" +
         "</div>"
       );
     }
-    return '<div class="legend-box">' + items.join("") + "</div>";
+    return '<div class="legend-box">' + (resetBtn ? '<div class="legend-bar-head">' + resetBtn + "</div>" : "") + items.join("") + "</div>";
+  }
+
+  function applyCategoryFilterToMap(layer) {
+    const st = layer.style || {};
+    const selected = activeCategoryFilters.get(layer.published_name);
+    const ids = layerMapIds.get(layer.published_name) || [];
+    for (const id of ids) {
+      if (!map.getLayer(id) || id.endsWith("_labels")) continue;
+      const baseF = layerBaseFilters.get(id) || null;
+      if (!selected || selected.size === 0 || !st.field) {
+        map.setFilter(id, baseF);
+      } else {
+        const catMatch = ["in", ["to-string", ["coalesce", ["get", st.field], ""]], ["literal", Array.from(selected)]];
+        map.setFilter(id, baseF ? ["all", baseF, catMatch] : catMatch);
+      }
+    }
+  }
+
+  function toggleCategoryFilter(layer, catVal) {
+    const pub = layer.published_name;
+    let set = activeCategoryFilters.get(pub);
+    if (!set) {
+      set = new Set();
+      activeCategoryFilters.set(pub, set);
+    }
+    const key = String(catVal ?? "");
+    if (set.has(key)) set.delete(key);
+    else set.add(key);
+    if (set.size === 0) activeCategoryFilters.delete(pub);
+    applyCategoryFilterToMap(layer);
+    renderSidebar();
   }
 
   function applyLayerOrder() {
-    const beforeMeasureId = map.getLayer("measure-fill") ? "measure-fill" : undefined;
+    const beforeId = map.getLayer("highlight-fill") ? "highlight-fill" : (map.getLayer("measure-fill") ? "measure-fill" : undefined);
     const orderedBottomToTop = [...(config.layers || [])].reverse();
     for (const layer of orderedBottomToTop) {
       const ids = layerMapIds.get(layer.published_name) || [];
       for (const id of ids) {
         if (map.getLayer(id)) {
-          map.moveLayer(id, beforeMeasureId);
+          map.moveLayer(id, beforeId);
         }
       }
     }
@@ -2589,12 +3756,26 @@ body {
     }
   }
 
+  let layerFilterQuery = "";
+  const layerFilterBar = document.getElementById("sidebar-filter-bar");
+  const layerFilterInput = document.getElementById("layer-filter-input");
+  if (layerFilterInput) {
+    layerFilterInput.addEventListener("input", () => {
+      layerFilterQuery = layerFilterInput.value.trim().toLowerCase();
+      renderSidebar();
+    });
+  }
+
   function renderSidebar() {
     renderThemeSelector();
     const container = document.getElementById("layer-tree");
     container.innerHTML = "";
     let lastGroupKey = "";
     const allLayers = config.layers || [];
+    const cntPill = document.getElementById("sidebar-layer-count");
+    if (cntPill) cntPill.textContent = String(allLayers.length);
+    if (layerFilterBar) layerFilterBar.classList.toggle("hidden", allLayers.length < 4);
+
     const subbar = document.getElementById("sidebar-subbar");
     const btnToggleAll = document.getElementById("btn-toggle-all-layers");
     if (subbar) subbar.classList.toggle("hidden", allLayers.length <= 1);
@@ -2622,18 +3803,30 @@ body {
     const svgUp = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10l4-4 4 4"/></svg>';
     const svgDown = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>';
     const svgZoom = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="8" cy="8" r="4.5"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2"/></svg>';
+    const svgOpacity = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M8 2.2C5.2 6 3.5 8.2 3.5 10.2a4.5 4.5 0 0 0 9 0C12.5 8.2 10.8 6 8 2.2z"/></svg>';
+    const svgTable = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M2 6.5h12M6.5 6.5v6.5"/></svg>';
     const canReorder = allLayers.length > 1;
     let draggedIndex = -1;
 
     allLayers.forEach((layer, idx) => {
+      if (layerFilterQuery && !String(layer.name || "").toLowerCase().includes(layerFilterQuery)) {
+        return;
+      }
       const grpKey = Array.isArray(layer.group_path) && layer.group_path.length ? layer.group_path.join(" / ") : "";
       if (grpKey && grpKey !== lastGroupKey) {
-        const gh = document.createElement("div");
-        gh.className = "group-header";
-        gh.textContent = grpKey;
+        const gh = document.createElement("button");
+        gh.type = "button";
+        gh.className = "group-header" + (collapsedGroups.has(grpKey) ? " is-collapsed" : "");
+        gh.innerHTML = '<span>' + escapeHtml(grpKey) + '</span><span class="group-caret">' + (collapsedGroups.has(grpKey) ? "▸" : "▾") + "</span>";
+        gh.addEventListener("click", () => {
+          if (collapsedGroups.has(grpKey)) collapsedGroups.delete(grpKey);
+          else collapsedGroups.add(grpKey);
+          renderSidebar();
+        });
         container.appendChild(gh);
         lastGroupKey = grpKey;
       }
+      if (grpKey && collapsedGroups.has(grpKey)) return;
 
       const featBadge =
         typeof layer.feature_count === "number" && layer.feature_count > 0
@@ -2649,6 +3842,8 @@ body {
         escapeHtml(cachedStatus) +
         "</span>";
 
+      const opPct = Math.round((layer.opacity ?? 1) * 100);
+      const opVisible = expandedOpacity.has(layer.published_name) || opPct < 100;
       const gripHtml = canReorder
         ? '<span class="layer-drag-handle" title="Glisser pour déplacer">' + svgGrip + "</span>"
         : "";
@@ -2664,9 +3859,12 @@ body {
           svgDown +
           "</button>"
         : "";
+      const tableBtnHtml = layer.mode === "geojson" && config.enable_attribute_table !== false
+        ? '<button type="button" class="layer-card-btn layer-table-btn" title="Ouvrir la table attributaire" aria-label="Table attributaire">' + svgTable + "</button>"
+        : "";
 
       const card = document.createElement("div");
-      card.className = "layer-card";
+      card.className = "layer-card" + (layer.visible === false ? " is-hidden-layer" : "");
       card.dataset.layerIndex = String(idx);
       if (canReorder) card.draggable = true;
 
@@ -2674,28 +3872,47 @@ body {
         '<div class="layer-row">' +
         gripHtml +
         '  <label class="layer-check">' +
-        '    <input type="checkbox" ' + (layer.visible !== false ? "checked" : "") + " />" +
-        '    <span title="' + escapeHtml(layer.name) + '">' + escapeHtml(layer.name) + "</span>" +
+        '    <span class="layer-switch"><input type="checkbox" ' + (layer.visible !== false ? "checked" : "") + ' /><span class="layer-switch-track"></span></span>' +
+        '    <span class="layer-name-txt" title="' + escapeHtml(layer.name) + '">' + escapeHtml(layer.name) + "</span>" +
         featBadge +
         statusHtml +
         "  </label>" +
         '  <div class="layer-actions">' +
+        '    <button type="button" class="layer-card-btn layer-op-toggle' + (opVisible ? " active" : "") + '" title="Régler l\'opacité" aria-label="Régler l\'opacité">' + svgOpacity + "</button>" +
+        tableBtnHtml +
         orderBtnsHtml +
         '    <button type="button" class="layer-zoom-btn" title="Zoomer sur cette couche" aria-label="Zoomer sur cette couche">' + svgZoom + "</button>" +
         "  </div>" +
         "</div>" +
-        '<div class="opacity-row">' +
+        '<div class="opacity-row' + (opVisible ? "" : " hidden") + '">' +
         "  <span>Opacité</span>" +
-        '  <input type="range" min="0" max="100" value="' + Math.round((layer.opacity ?? 1) * 100) + '" draggable="false" />' +
-        '  <span class="op-val">' + Math.round((layer.opacity ?? 1) * 100) + "%</span>" +
+        '  <input type="range" min="0" max="100" value="' + opPct + '" draggable="false" />' +
+        '  <span class="op-val">' + opPct + "%</span>" +
         "</div>" +
         buildLegendHtml(layer);
 
       const chk = card.querySelector('input[type="checkbox"]');
       chk.addEventListener("change", () => {
         applyLayerVisibility(layer, chk.checked);
+        card.classList.toggle("is-hidden-layer", !chk.checked);
         syncToggleAllLabel();
       });
+
+      const opRow = card.querySelector(".opacity-row");
+      const opToggle = card.querySelector(".layer-op-toggle");
+      if (opToggle && opRow) {
+        opToggle.addEventListener("click", () => {
+          const isHidden = opRow.classList.toggle("hidden");
+          opToggle.classList.toggle("active", !isHidden);
+          if (!isHidden) expandedOpacity.add(layer.published_name);
+          else expandedOpacity.delete(layer.published_name);
+        });
+      }
+
+      const tblBtn = card.querySelector(".layer-table-btn");
+      if (tblBtn) {
+        tblBtn.addEventListener("click", () => openAttributeTable(layer.published_name));
+      }
 
       const slider = card.querySelector('input[type="range"]');
       const opVal = card.querySelector(".op-val");
@@ -2774,6 +3991,18 @@ body {
           const isHidden = legBox.classList.toggle("hidden");
           const cnt = legToggle.getAttribute("data-count") || "";
           legToggle.textContent = isHidden ? "Légende (" + cnt + ") ▾" : "Légende (" + cnt + ") ▴";
+        });
+      }
+
+      for (const catBtn of card.querySelectorAll(".legend-filterable")) {
+        catBtn.addEventListener("click", () => toggleCategoryFilter(layer, catBtn.getAttribute("data-cat-val") || ""));
+      }
+      const resetBtn = card.querySelector(".legend-reset-filter");
+      if (resetBtn) {
+        resetBtn.addEventListener("click", () => {
+          activeCategoryFilters.delete(layer.published_name);
+          applyCategoryFilterToMap(layer);
+          renderSidebar();
         });
       }
 
@@ -2927,7 +4156,7 @@ body {
   }
 
   async function startWhenMapReady() {
-    zoomToAll(true);
+    if (!initialHashView) zoomToAll(true);
     await preloadStyleImages();
     addDataLayersToMap();
     loadGeoJsonLayersProgressively();
@@ -2941,11 +4170,15 @@ body {
     map.once("load", startWhenMapReady);
   }
 
-  // --- Basemap switching (desktop + mobile drawer synced) ---
+  // --- Basemap switching & Visual Gallery (desktop + mobile drawer synced) ---
   function switchBasemap(key) {
+    if (BASEMAPS[key] === undefined) return;
     currentBasemap = key;
     if (basemapSel && basemapSel.value !== key) basemapSel.value = key;
     if (basemapSelMobile && basemapSelMobile.value !== key) basemapSelMobile.value = key;
+    for (const card of document.querySelectorAll(".bm-card")) {
+      card.classList.toggle("active", card.getAttribute("data-bm") === key);
+    }
 
     const bm = BASEMAPS[currentBasemap];
     if (map.getLayer("basemap-ref-layer")) map.removeLayer("basemap-ref-layer");
@@ -2979,6 +4212,27 @@ body {
   }
   if (basemapSelMobile) {
     basemapSelMobile.addEventListener("change", () => switchBasemap(basemapSelMobile.value));
+  }
+
+  const bmPickerBtn = document.getElementById("btn-basemap-picker");
+  const bmGallery = document.getElementById("basemap-gallery");
+  if (bmPickerBtn && bmGallery) {
+    for (const card of bmGallery.querySelectorAll(".bm-card")) {
+      card.classList.toggle("active", card.getAttribute("data-bm") === currentBasemap);
+      card.addEventListener("click", () => {
+        switchBasemap(card.getAttribute("data-bm") || "osm");
+        bmGallery.classList.add("hidden");
+      });
+    }
+    bmPickerBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      bmGallery.classList.toggle("hidden");
+    });
+    document.addEventListener("click", (ev) => {
+      if (!ev.target.closest("#basemap-gallery") && !ev.target.closest("#btn-basemap-picker")) {
+        bmGallery.classList.add("hidden");
+      }
+    });
   }
 
   // --- Measurement tools (Haversine distance & spherical area) ---
@@ -3123,45 +4377,250 @@ body {
     }
   });
 
-  // --- Identify Popups (GeoJSON + WMS GetFeatureInfo) ---
-  function buildPopupDom(records) {
+  // --- Smart Identify Popups, Inspector Panel, Highlight & Attribute Table ---
+  const HERO_TITLE_KEYS = [
+    "nom", "name", "libelle", "libellé", "title", "titre", "designation", "désignation",
+    "fonction", "type", "classe", "categorie", "catégorie", "commune", "localite",
+    "localité", "label", "intitule", "intitulé", "code"
+  ];
+
+  function pickFeatureTitle(props, layerName) {
+    if (!props || typeof props !== "object") return layerName;
+    const entries = Object.entries(props).filter(([k]) => !k.startsWith("_"));
+    for (const candidateKey of HERO_TITLE_KEYS) {
+      const hit = entries.find(([k, v]) => k.toLowerCase() === candidateKey && v !== null && v !== undefined && String(v).trim() !== "");
+      if (hit) return String(hit[1]).trim();
+    }
+    const firstStr = entries.find(([, v]) => typeof v === "string" && v.trim() !== "" && !/^https?:\/\//i.test(v));
+    if (firstStr) return firstStr[1].trim();
+    return layerName;
+  }
+
+  function formatAttrValueHtml(val) {
+    if (val === null || val === undefined || String(val).trim() === "") {
+      return '<span class="attr-empty">—</span>';
+    }
+    const s = String(val).trim();
+    if (/^https?:\/\/\S+\.(png|jpe?g|gif|webp|svg)(\?\S*)?$/i.test(s)) {
+      const safeUrl = escapeHtml(s);
+      return '<a class="attr-link" href="' + safeUrl + '" target="_blank" rel="noopener noreferrer">' +
+        '<img class="attr-thumb" src="' + safeUrl + '" alt="Aperçu" loading="lazy" /></a>';
+    }
+    if (/^https?:\/\/\S+$/i.test(s)) {
+      const safeUrl = escapeHtml(s);
+      return '<a class="attr-link" href="' + safeUrl + '" target="_blank" rel="noopener noreferrer">Ouvrir le lien ↗</a>';
+    }
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)) {
+      return '<a class="attr-link" href="mailto:' + escapeHtml(s) + '">' + escapeHtml(s) + "</a>";
+    }
+    if (typeof val === "number" || (/^-?\d+(\.\d+)?$/.test(s) && s.includes("."))) {
+      const num = Number(val);
+      if (Number.isFinite(num)) {
+        const isFloat = Math.abs(num - Math.round(num)) > 1e-6;
+        const fmt = isFloat
+          ? num.toLocaleString("fr-FR", { maximumFractionDigits: 2 })
+          : Math.round(num).toLocaleString("fr-FR");
+        return '<span class="attr-num">' + escapeHtml(fmt) + "</span>";
+      }
+    }
+    return escapeHtml(s);
+  }
+
+  function computeFeatureBounds(geom) {
+    if (!geom) return null;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    function walk(arr) {
+      if (!Array.isArray(arr) || arr.length === 0) return;
+      if (typeof arr[0] === "number") {
+        if (arr[0] < minX) minX = arr[0];
+        if (arr[1] < minY) minY = arr[1];
+        if (arr[0] > maxX) maxX = arr[0];
+        if (arr[1] > maxY) maxY = arr[1];
+      } else {
+        for (const sub of arr) walk(sub);
+      }
+    }
+    walk(geom.coordinates);
+    if (!Number.isFinite(minX)) return null;
+    return [minX, minY, maxX, maxY];
+  }
+
+  function flyToGeometry(geom) {
+    if (!geom) return;
+    const b = computeFeatureBounds(geom);
+    if (b && (Math.abs(b[2] - b[0]) > 1e-5 || Math.abs(b[3] - b[1]) > 1e-5)) {
+      map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 60, maxZoom: 17, duration: 650 });
+      return;
+    }
+    const c = computeFeatureCenter(geom);
+    if (c) map.flyTo({ center: c, zoom: Math.max(map.getZoom(), 15), duration: 650 });
+  }
+
+  function buildPopupDom(records, opts) {
+    const options = opts || {};
     let idx = 0;
+    let showEmpty = false;
     const root = document.createElement("div");
-    root.className = "popup-wrap";
+    root.className = "popup-wrap" + (options.inPanel ? " popup-in-panel" : "");
+
+    const svgPrev = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 3L5 8l5 5"/></svg>';
+    const svgNext = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 3l5 5-5 5"/></svg>';
+    const svgPin = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="8" cy="8" r="4.5"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2"/></svg>';
+    const svgCopy = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="5" y="5" width="8" height="9" rx="1.5"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11"/></svg>';
+    const svgDock = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M10 2.5v11"/></svg>';
 
     function render() {
       const rec = records[idx];
-      const rows = Object.entries(rec.properties || {})
-        .filter(([k]) => !k.startsWith("_"))
-        .slice(0, 24)
-        .map(([k, v]) => "<tr><th>" + escapeHtml(k) + "</th><td>" + escapeHtml(v) + "</td></tr>")
+      if (rec.geometry) highlightFeatureGeometry(rec.geometry);
+      const heroTitle = pickFeatureTitle(rec.properties, rec.layerName);
+      const allEntries = Object.entries(rec.properties || {}).filter(([k]) => !k.startsWith("_"));
+      const nonEmpty = allEntries.filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== "" && String(v).trim() !== "0");
+      const emptyCount = allEntries.length - nonEmpty.length;
+      const visibleEntries = (showEmpty || nonEmpty.length === 0 ? allEntries : nonEmpty).slice(0, 40);
+
+      const rows = visibleEntries
+        .map(([k, v]) => "<tr><th>" + escapeHtml(k) + "</th><td>" + formatAttrValueHtml(v) + "</td></tr>")
         .join("");
+
+      const emptyToggleHtml = emptyCount > 0 && nonEmpty.length > 0
+        ? '<button type="button" class="popup-empty-toggle">' +
+          (showEmpty ? "Masquer les champs vides" : "Afficher " + emptyCount + " autre(s) champ(s)") +
+          "</button>"
+        : "";
+
+      const pagerHtml = records.length > 1
+        ? '<div class="popup-pager">' +
+          '<button type="button" class="p-prev" title="Entité précédente">' + svgPrev + "</button>" +
+          "<span>" + (idx + 1) + " / " + records.length + "</span>" +
+          '<button type="button" class="p-next" title="Entité suivante">' + svgNext + "</button>" +
+          "</div>"
+        : "";
+
+      const dockBtnHtml = !options.inPanel
+        ? '<button type="button" class="popup-foot-btn p-dock" title="Ouvrir dans le panneau latéral">' + svgDock + "<span>Panneau</span></button>"
+        : "";
+
+      const zoomBtnHtml = rec.geometry
+        ? '<button type="button" class="popup-foot-btn p-zoom" title="Zoomer sur cet objet">' + svgPin + "<span>Zoom</span></button>"
+        : "";
 
       root.innerHTML =
         '<div class="popup-head">' +
-        '  <span class="popup-title">' + escapeHtml(rec.layerName) + "</span>" +
-        (records.length > 1
-          ? '<div class="popup-pager"><button type="button" class="p-prev">‹</button><span>' +
-            (idx + 1) + "/" + records.length +
-            '</span><button type="button" class="p-next">›</button></div>'
-          : "") +
+        '  <span class="popup-layer-pill">' + escapeHtml(rec.layerName) + "</span>" +
+        '  <div class="popup-hero-title">' + escapeHtml(heroTitle) + "</div>" +
         "</div>" +
-        '<table class="popup-table">' + (rows || "<tr><td>Aucun attribut</td></tr>") + "</table>";
+        '<div class="popup-body">' +
+        '  <table class="popup-table">' + (rows || '<tr><td colspan="2">Aucun attribut disponible</td></tr>') + "</table>" +
+        emptyToggleHtml +
+        "</div>" +
+        '<div class="popup-footer">' +
+        pagerHtml +
+        '  <div class="popup-foot-actions">' +
+        zoomBtnHtml +
+        '    <button type="button" class="popup-foot-btn p-copy" title="Copier les attributs">' + svgCopy + "<span>Copier</span></button>" +
+        dockBtnHtml +
+        "  </div>" +
+        "</div>";
 
       if (records.length > 1) {
-        root.querySelector(".p-prev").addEventListener("click", () => {
+        root.querySelector(".p-prev").addEventListener("click", (ev) => {
+          ev.stopPropagation();
           idx = (idx - 1 + records.length) % records.length;
           render();
         });
-        root.querySelector(".p-next").addEventListener("click", () => {
+        root.querySelector(".p-next").addEventListener("click", (ev) => {
+          ev.stopPropagation();
           idx = (idx + 1) % records.length;
           render();
+        });
+      }
+      const emptyBtn = root.querySelector(".popup-empty-toggle");
+      if (emptyBtn) {
+        emptyBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          showEmpty = !showEmpty;
+          render();
+        });
+      }
+      const zoomBtn = root.querySelector(".p-zoom");
+      if (zoomBtn && rec.geometry) {
+        zoomBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          flyToGeometry(rec.geometry);
+        });
+      }
+      const copyBtn = root.querySelector(".p-copy");
+      if (copyBtn) {
+        copyBtn.addEventListener("click", async (ev) => {
+          ev.stopPropagation();
+          const lines = [rec.layerName + " — " + heroTitle];
+          for (const [k, v] of allEntries) lines.push(k + ": " + String(v ?? ""));
+          try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              await navigator.clipboard.writeText(lines.join("\n"));
+            }
+            copyBtn.querySelector("span").textContent = "Copié";
+            setTimeout(() => { if (copyBtn.querySelector("span")) copyBtn.querySelector("span").textContent = "Copier"; }, 1400);
+          } catch (_e) {
+            showToast("Copie impossible dans ce navigateur");
+          }
+        });
+      }
+      const dockBtn = root.querySelector(".p-dock");
+      if (dockBtn) {
+        dockBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          if (currentPopup) { currentPopup.remove(); currentPopup = null; }
+          openInspectorPanel(records, idx);
         });
       }
     }
 
     render();
     return root;
+  }
+
+  function openInspectorPanel(records, startIdx) {
+    const panel = document.getElementById("inspector-panel");
+    const body = document.getElementById("inspector-body");
+    if (!panel || !body) return;
+    body.innerHTML = "";
+    const ordered = typeof startIdx === "number" && startIdx > 0
+      ? [records[startIdx], ...records.filter((_, i) => i !== startIdx)]
+      : records;
+    body.appendChild(buildPopupDom(ordered, { inPanel: true }));
+    panel.classList.remove("hidden");
+  }
+
+  const inspectorCloseBtn = document.getElementById("inspector-close");
+  if (inspectorCloseBtn) {
+    inspectorCloseBtn.addEventListener("click", () => {
+      const panel = document.getElementById("inspector-panel");
+      if (panel) panel.classList.add("hidden");
+      clearHighlight();
+    });
+  }
+
+  function openFeatureInfo(lngLat, records) {
+    if (!records || !records.length) return;
+    if (config.popup_mode === "panel") {
+      if (currentPopup) { currentPopup.remove(); currentPopup = null; }
+      openInspectorPanel(records, 0);
+      return;
+    }
+    const insp = document.getElementById("inspector-panel");
+    if (insp && !insp.classList.contains("hidden")) {
+      openInspectorPanel(records, 0);
+      return;
+    }
+    if (currentPopup) { currentPopup.remove(); currentPopup = null; }
+    currentPopup = new maplibregl.Popup({ maxWidth: "min(370px, 90vw)" })
+      .setLngLat(lngLat)
+      .setDOMContent(buildPopupDom(records, { inPanel: false }))
+      .addTo(map);
+    currentPopup.on("close", () => {
+      if (insp && insp.classList.contains("hidden")) clearHighlight();
+    });
   }
 
   async function queryWmsFeatureInfo(layer, lngLat, point) {
@@ -3192,6 +4651,7 @@ body {
       const data = await r.json();
       return (data.features || []).map((f) => ({
         layerName: layer.name,
+        geometry: f.geometry || null,
         properties: f.properties || {}
       }));
     } catch (_err) {
@@ -3214,7 +4674,11 @@ body {
       const feats = map.queryRenderedFeatures(e.point, { layers: vecLayerIds });
       for (const f of feats) {
         const owner = vecLayers.find((l) => (layerMapIds.get(l.published_name) || []).includes(f.layer.id));
-        records.push({ layerName: owner ? owner.name : f.layer.id, properties: f.properties || {} });
+        records.push({
+          layerName: owner ? owner.name : f.layer.id,
+          geometry: f.geometry || null,
+          properties: f.properties || {}
+        });
       }
     }
 
@@ -3225,12 +4689,267 @@ body {
     }
 
     if (records.length > 0) {
-      new maplibregl.Popup({ maxWidth: "min(290px, 86vw)" })
-        .setLngLat(e.lngLat)
-        .setDOMContent(buildPopupDom(records))
-        .addTo(map);
+      openFeatureInfo(e.lngLat, records);
     }
   });
+
+  // --- Attribute Table Drawer ---
+  const attrDrawer = document.getElementById("attr-drawer");
+  const attrLayerSel = document.getElementById("attr-layer-select");
+  const attrSearchInput = document.getElementById("attr-search-input");
+  const attrCountLbl = document.getElementById("attr-count-lbl");
+  const attrHead = document.getElementById("attr-table-head");
+  const attrBody = document.getElementById("attr-table-body");
+  let attrSortCol = "";
+  let attrSortAsc = true;
+
+  function renderAttributeTable() {
+    if (!attrLayerSel || !attrHead || !attrBody) return;
+    const pub = attrLayerSel.value;
+    const layer = (config.layers || []).find((l) => l.published_name === pub);
+    const gj = geojsonCache.get(pub);
+    if (!layer || !gj || !Array.isArray(gj.features)) {
+      attrHead.innerHTML = "";
+      attrBody.innerHTML = '<tr><td class="attr-empty-msg">Chargement des données en cours ou couche sans attributs.</td></tr>';
+      if (attrCountLbl) attrCountLbl.textContent = "0 entité";
+      return;
+    }
+
+    const q = (attrSearchInput ? attrSearchInput.value : "").trim().toLowerCase();
+    const colsSet = new Set();
+    for (const feat of gj.features.slice(0, 50)) {
+      for (const k of Object.keys(feat.properties || {})) {
+        if (!k.startsWith("_")) colsSet.add(k);
+      }
+    }
+    const cols = Array.from(colsSet);
+    let rows = gj.features.filter((f) => {
+      if (!q) return true;
+      return Object.values(f.properties || {}).some((v) => v !== null && v !== undefined && String(v).toLowerCase().includes(q));
+    });
+
+    if (attrSortCol) {
+      rows = [...rows].sort((a, b) => {
+        const va = (a.properties || {})[attrSortCol];
+        const vb = (b.properties || {})[attrSortCol];
+        const na = Number(va), nb = Number(vb);
+        if (Number.isFinite(na) && Number.isFinite(nb) && va !== "" && vb !== "") {
+          return attrSortAsc ? na - nb : nb - na;
+        }
+        return attrSortAsc
+          ? String(va ?? "").localeCompare(String(vb ?? ""), "fr")
+          : String(vb ?? "").localeCompare(String(va ?? ""), "fr");
+      });
+    }
+
+    if (attrCountLbl) {
+      attrCountLbl.textContent = rows.length + " entité" + (rows.length > 1 ? "s" : "");
+    }
+    attrHead.innerHTML =
+      "<tr>" +
+      cols.map((c) => {
+        const arrow = attrSortCol === c ? (attrSortAsc ? " ▲" : " ▼") : "";
+        return '<th data-col="' + escapeHtml(c) + '">' + escapeHtml(c) + arrow + "</th>";
+      }).join("") +
+      "</tr>";
+    for (const th of attrHead.querySelectorAll("th")) {
+      th.addEventListener("click", () => {
+        const c = th.getAttribute("data-col") || "";
+        if (attrSortCol === c) attrSortAsc = !attrSortAsc;
+        else { attrSortCol = c; attrSortAsc = true; }
+        renderAttributeTable();
+      });
+    }
+
+    const capped = rows.slice(0, 300);
+    attrBody.innerHTML = "";
+    for (const feat of capped) {
+      const tr = document.createElement("tr");
+      const props = feat.properties || {};
+      tr.innerHTML = cols.map((c) => "<td>" + formatAttrValueHtml(props[c]) + "</td>").join("");
+      tr.addEventListener("click", () => {
+        if (feat.geometry) {
+          flyToGeometry(feat.geometry);
+          highlightFeatureGeometry(feat.geometry);
+          const center = computeFeatureCenter(feat.geometry);
+          if (center) {
+            openFeatureInfo(center, [{ layerName: layer.name, geometry: feat.geometry, properties: props }]);
+          }
+        }
+      });
+      attrBody.appendChild(tr);
+    }
+    if (rows.length > capped.length) {
+      const infoTr = document.createElement("tr");
+      infoTr.innerHTML = '<td colspan="' + Math.max(1, cols.length) + '" class="attr-empty-msg">Affichage limité aux 300 premières lignes — utilisez le filtre ci-dessus.</td>';
+      attrBody.appendChild(infoTr);
+    }
+  }
+
+  function openAttributeTable(preferPub) {
+    if (!attrDrawer || !attrLayerSel) return;
+    const vecLayers = (config.layers || []).filter((l) => l.mode === "geojson");
+    if (!vecLayers.length) {
+      showToast("Aucune couche GeoJSON disponible pour la table attributaire.");
+      return;
+    }
+    attrLayerSel.innerHTML = "";
+    for (const l of vecLayers) {
+      const opt = document.createElement("option");
+      opt.value = l.published_name;
+      opt.textContent = l.name;
+      attrLayerSel.appendChild(opt);
+    }
+    if (preferPub && vecLayers.some((l) => l.published_name === preferPub)) {
+      attrLayerSel.value = preferPub;
+    }
+    attrDrawer.classList.remove("hidden");
+    map.resize();
+    renderAttributeTable();
+    setTimeout(() => map.resize(), 200);
+  }
+
+  const btnAttrTable = document.getElementById("btn-attr-table");
+  if (btnAttrTable) {
+    btnAttrTable.addEventListener("click", () => {
+      if (attrDrawer && !attrDrawer.classList.contains("hidden")) {
+        attrDrawer.classList.add("hidden");
+        setTimeout(() => map.resize(), 200);
+      } else {
+        openAttributeTable();
+      }
+    });
+  }
+  const attrCloseBtn = document.getElementById("attr-close");
+  if (attrCloseBtn && attrDrawer) {
+    attrCloseBtn.addEventListener("click", () => {
+      attrDrawer.classList.add("hidden");
+      setTimeout(() => map.resize(), 200);
+    });
+  }
+  if (attrLayerSel) attrLayerSel.addEventListener("change", () => { attrSortCol = ""; renderAttributeTable(); });
+  if (attrSearchInput) attrSearchInput.addEventListener("input", renderAttributeTable);
+
+  const attrCsvBtn = document.getElementById("attr-export-csv");
+  if (attrCsvBtn && attrLayerSel) {
+    attrCsvBtn.addEventListener("click", () => {
+      const pub = attrLayerSel.value;
+      const gj = geojsonCache.get(pub);
+      if (!gj || !Array.isArray(gj.features) || !gj.features.length) return;
+      const cols = Array.from(new Set(gj.features.slice(0, 50).flatMap((f) => Object.keys(f.properties || {}).filter((k) => !k.startsWith("_")))));
+      const escCsv = (v) => '"' + String(v ?? "").replace(/"/g, '""') + '"';
+      const lines = [cols.map(escCsv).join(";")];
+      for (const f of gj.features) {
+        const p = f.properties || {};
+        lines.push(cols.map((c) => escCsv(p[c])).join(";"));
+      }
+      const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = (pub || "donnees") + ".csv";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    });
+  }
+
+  // --- Toolbar extras: 3D Tilt, Export PNG, Dark Toggle, Fullscreen, Project Info ---
+  const tiltBtn = document.getElementById("btn-tilt-3d");
+  if (tiltBtn) {
+    let tilted = false;
+    tiltBtn.addEventListener("click", () => {
+      tilted = !tilted;
+      tiltBtn.classList.toggle("active", tilted);
+      map.easeTo({ pitch: tilted ? 50 : 0, bearing: tilted ? -14 : 0, duration: 650 });
+    });
+  }
+
+  const exportPngBtn = document.getElementById("btn-export-png");
+  const exportMenu = document.getElementById("export-menu");
+  const exportLayoutBtn = document.getElementById("btn-export-layout");
+  const exportRawBtn = document.getElementById("btn-export-raw");
+
+  async function runMapExport(exportMode) {
+    if (exportMenu) exportMenu.classList.add("hidden");
+    if (typeof window.__GEOSYNC_EXPORT_LAYOUT__ !== "function") {
+      showToast("Module d'export indisponible.", 2500);
+      return;
+    }
+    showToast(exportMode === "layout" ? "Génération de la mise en page..." : "Capture de la carte...", 3500);
+    try {
+      const b = map.getBounds();
+      const res = await window.__GEOSYNC_EXPORT_LAYOUT__({
+        mode: exportMode,
+        config: config,
+        currentBasemap: currentBasemap,
+        BASEMAPS: BASEMAPS,
+        geojsonCache: geojsonCache,
+        activeCategoryFilters: activeCategoryFilters,
+        bounds: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()],
+        zoom: map.getZoom(),
+        syncVersion: syncVersion,
+        webglCanvas: exportMode === "raw" ? map.getCanvas() : null
+      });
+      if (res && res.ok) {
+        showToast(exportMode === "layout" ? "Mise en page PNG téléchargée" : "Capture PNG téléchargée");
+      }
+    } catch (_err) {
+      showToast("Erreur lors de l'export PNG (CORS fond de carte).", 3200);
+    }
+  }
+
+  if (exportPngBtn && exportMenu) {
+    exportPngBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      exportMenu.classList.toggle("hidden");
+    });
+    document.addEventListener("click", (ev) => {
+      if (!ev.target.closest("#export-menu") && !ev.target.closest("#btn-export-png")) {
+        exportMenu.classList.add("hidden");
+      }
+    });
+  }
+  if (exportLayoutBtn) exportLayoutBtn.addEventListener("click", () => runMapExport("layout"));
+  if (exportRawBtn) exportRawBtn.addEventListener("click", () => runMapExport("raw"));
+
+  const themeToggleBtn = document.getElementById("btn-theme-toggle");
+  if (themeToggleBtn) {
+    themeToggleBtn.addEventListener("click", () => {
+      const isDark = document.documentElement.classList.toggle("dark-mode");
+      document.documentElement.setAttribute("data-theme", isDark ? "dark" : (config.ui_theme === "dark" ? "modern" : (config.ui_theme || "modern")));
+      themeToggleBtn.classList.toggle("active", isDark);
+      if (isDark && currentBasemap === "positron") switchBasemap("dark");
+      else if (!isDark && currentBasemap === "dark") switchBasemap("positron");
+    });
+  }
+
+  const fullscreenBtn = document.getElementById("btn-fullscreen");
+  if (fullscreenBtn) {
+    fullscreenBtn.addEventListener("click", () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      } else {
+        document.exitFullscreen().catch(() => {});
+      }
+    });
+  }
+
+  const infoBtn = document.getElementById("btn-project-info");
+  const infoPopover = document.getElementById("info-popover");
+  const infoCloseBtn = document.getElementById("info-close");
+  if (infoBtn && infoPopover) {
+    infoBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      infoPopover.classList.toggle("hidden");
+    });
+    if (infoCloseBtn) {
+      infoCloseBtn.addEventListener("click", () => infoPopover.classList.add("hidden"));
+    }
+    document.addEventListener("click", (ev) => {
+      if (!ev.target.closest("#info-popover") && !ev.target.closest("#btn-project-info")) {
+        infoPopover.classList.add("hidden");
+      }
+    });
+  }
 
   // --- Attribute Search (shared across desktop & mobile inputs) ---
   function computeFeatureCenter(geom) {
@@ -3273,6 +4992,7 @@ body {
                 layerName: layer.name,
                 label: String(v),
                 field: k,
+                geometry: feat.geometry || null,
                 properties: props,
                 center: computeFeatureCenter(feat.geometry)
               });
@@ -3306,6 +5026,7 @@ body {
                       layerName: layer.name,
                       label: String(v),
                       field: k,
+                      geometry: feat.geometry || null,
                       properties: props,
                       center: computeFeatureCenter(feat.geometry)
                     });
@@ -3335,12 +5056,10 @@ body {
           item.addEventListener("click", () => {
             resultsEl.classList.add("hidden");
             if (onPick) onPick();
+            if (m.geometry) highlightFeatureGeometry(m.geometry);
             if (m.center) {
-              map.flyTo({ center: m.center, zoom: Math.max(map.getZoom(), 13), duration: 700 });
-              new maplibregl.Popup({ maxWidth: "min(290px, 86vw)" })
-                .setLngLat(m.center)
-                .setDOMContent(buildPopupDom([{ layerName: m.layerName, properties: m.properties }]))
-                .addTo(map);
+              flyToGeometry(m.geometry || { type: "Point", coordinates: m.center });
+              openFeatureInfo(m.center, [{ layerName: m.layerName, geometry: m.geometry, properties: m.properties }]);
             }
           });
           resultsEl.appendChild(item);
@@ -3384,7 +5103,21 @@ body {
     });
   }
 
-  // --- UI Buttons, Mobile Drawer & Share Modal ---
+  // --- UI Buttons & Mobile Drawer ---
+  const btnAttrMobile = document.getElementById("btn-attr-table-mobile");
+  if (btnAttrMobile) {
+    btnAttrMobile.addEventListener("click", () => {
+      closeSidebarOnMobile();
+      openAttributeTable();
+    });
+  }
+  const btnExportLayoutMobile = document.getElementById("btn-export-layout-mobile");
+  if (btnExportLayoutMobile) {
+    btnExportLayoutMobile.addEventListener("click", () => {
+      closeSidebarOnMobile();
+      runMapExport("layout");
+    });
+  }
   const sidebarEl = document.getElementById("sidebar");
   const backdropEl = document.getElementById("sidebar-backdrop");
 
@@ -3403,7 +5136,7 @@ body {
     }
   }
 
-  if (window.innerWidth <= 768 && sidebarEl) {
+  if ((window.innerWidth <= 768 || config.sidebar_position === "collapsed") && sidebarEl) {
     sidebarEl.classList.add("collapsed");
   }
   syncSidebarBackdrop();
@@ -3414,6 +5147,89 @@ body {
     syncSidebarBackdrop();
     setTimeout(() => map.resize(), 220);
   });
+
+  function wirePanelResizers(onMapResize) {
+    const sbResizer = document.getElementById("sidebar-resizer");
+    if (sbResizer && sidebarEl) {
+      sbResizer.addEventListener("pointerdown", (ev) => {
+        if (window.innerWidth <= 768) return;
+        ev.preventDefault();
+        sbResizer.classList.add("dragging");
+        sidebarEl.classList.add("resizing");
+        try { sbResizer.setPointerCapture(ev.pointerId); } catch (_e) {}
+        const startX = ev.clientX;
+        const startW = sidebarEl.getBoundingClientRect().width;
+        const isRight = document.documentElement.getAttribute("data-sidebar-pos") === "right";
+        const onMove = (mev) => {
+          const dx = isRight ? (startX - mev.clientX) : (mev.clientX - startX);
+          const maxW = Math.min(640, Math.floor(window.innerWidth * 0.55));
+          const nextW = Math.max(240, Math.min(maxW, Math.round(startW + dx)));
+          document.documentElement.style.setProperty("--sidebar-w", nextW + "px");
+          if (onMapResize) onMapResize();
+        };
+        const onUp = (uev) => {
+          sbResizer.classList.remove("dragging");
+          sidebarEl.classList.remove("resizing");
+          try { sbResizer.releasePointerCapture(uev.pointerId); } catch (_e) {}
+          sbResizer.removeEventListener("pointermove", onMove);
+          sbResizer.removeEventListener("pointerup", onUp);
+          sbResizer.removeEventListener("pointercancel", onUp);
+          if (onMapResize) setTimeout(onMapResize, 60);
+        };
+        sbResizer.addEventListener("pointermove", onMove);
+        sbResizer.addEventListener("pointerup", onUp);
+        sbResizer.addEventListener("pointercancel", onUp);
+      });
+      sbResizer.addEventListener("dblclick", () => {
+        document.documentElement.style.setProperty("--sidebar-w", "380px");
+        if (onMapResize) setTimeout(onMapResize, 60);
+      });
+    }
+
+    const attrDrawerEl = document.getElementById("attr-drawer");
+    const attrResizerEl = document.getElementById("attr-resizer");
+    const attrExpandBtn = document.getElementById("attr-expand");
+    let attrExpanded = false;
+    function toggleAttrDrawerHeight() {
+      if (!attrDrawerEl) return;
+      attrExpanded = !attrExpanded;
+      const nextH = attrExpanded ? Math.round(window.innerHeight * 0.72) : 290;
+      document.documentElement.style.setProperty("--attr-h", nextH + "px");
+      if (onMapResize) setTimeout(onMapResize, 60);
+    }
+    if (attrResizerEl && attrDrawerEl) {
+      attrResizerEl.addEventListener("pointerdown", (ev) => {
+        ev.preventDefault();
+        attrResizerEl.classList.add("dragging");
+        attrDrawerEl.classList.add("resizing");
+        try { attrResizerEl.setPointerCapture(ev.pointerId); } catch (_e) {}
+        const startY = ev.clientY;
+        const startH = attrDrawerEl.getBoundingClientRect().height;
+        const onMove = (mev) => {
+          const dy = startY - mev.clientY;
+          const maxH = Math.max(240, Math.floor(window.innerHeight * 0.84));
+          const nextH = Math.max(150, Math.min(maxH, Math.round(startH + dy)));
+          document.documentElement.style.setProperty("--attr-h", nextH + "px");
+          if (onMapResize) onMapResize();
+        };
+        const onUp = (uev) => {
+          attrResizerEl.classList.remove("dragging");
+          attrDrawerEl.classList.remove("resizing");
+          try { attrResizerEl.releasePointerCapture(uev.pointerId); } catch (_e) {}
+          attrResizerEl.removeEventListener("pointermove", onMove);
+          attrResizerEl.removeEventListener("pointerup", onUp);
+          attrResizerEl.removeEventListener("pointercancel", onUp);
+          if (onMapResize) setTimeout(onMapResize, 60);
+        };
+        attrResizerEl.addEventListener("pointermove", onMove);
+        attrResizerEl.addEventListener("pointerup", onUp);
+        attrResizerEl.addEventListener("pointercancel", onUp);
+      });
+      attrResizerEl.addEventListener("dblclick", toggleAttrDrawerHeight);
+    }
+    if (attrExpandBtn) attrExpandBtn.addEventListener("click", toggleAttrDrawerHeight);
+  }
+  wirePanelResizers(() => map.resize());
 
   const sidebarCloseBtn = document.getElementById("sidebar-close");
   if (sidebarCloseBtn) sidebarCloseBtn.addEventListener("click", closeSidebarOnMobile);

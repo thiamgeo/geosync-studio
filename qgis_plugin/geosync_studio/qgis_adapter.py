@@ -2178,6 +2178,7 @@ def extract_layer_maplibre_style(layer_id: str) -> dict:
                 field_name = _resolve_layer_field_name(str(pal.fieldName or "").strip(), field_names)
                 if field_name:
                     fmt = pal.format()
+                    qfont = fmt.font()
                     lbl_color = fmt.color().name()
                     lbl_size = max(8, min(24, int(round(fmt.size() or 10))))
                     buf = fmt.buffer()
@@ -2188,6 +2189,9 @@ def extract_layer_maplibre_style(layer_id: str) -> dict:
                         "field": field_name,
                         "color": lbl_color,
                         "size": lbl_size,
+                        "font_family": str(qfont.family() or "").strip(),
+                        "bold": bool(qfont.bold()),
+                        "italic": bool(qfont.italic()),
                         "halo_color": halo_col,
                         "halo_width": halo_w,
                     }

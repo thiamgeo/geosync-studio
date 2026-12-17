@@ -131,7 +131,7 @@ class _StepperTabsAdapter(QObject):
 
 
 def _read_plugin_version() -> str:
-    """Read current plugin version string from metadata.txt (fallback 1.0.3)."""
+    """Read current plugin version string from metadata.txt (fallback 1.0.4)."""
     meta_path = Path(__file__).resolve().parent.parent / "metadata.txt"
     try:
         for line in meta_path.read_text(encoding="utf-8").splitlines():
@@ -141,7 +141,7 @@ def _read_plugin_version() -> str:
                     return ver
     except OSError:
         pass
-    return "1.0.3"
+    return "1.0.4"
 
 
 class GeoSyncDockWidget(QDockWidget):
@@ -192,7 +192,7 @@ class GeoSyncDockWidget(QDockWidget):
         title_lbl = QLabel("GeoSync Studio")
         title_lbl.setTextFormat(QT_PLAIN_TEXT)
         title_lbl.setStyleSheet(
-            f"font-family: {UI_FONT_FAMILY}; font-size: 14px; font-weight: 700; color: #0F172A;"
+            f"font-family: {UI_FONT_FAMILY}; font-size: 15.5px; font-weight: 700; color: #18202C;"
         )
         top_row.addWidget(title_lbl, 0)
 
@@ -264,7 +264,7 @@ class GeoSyncDockWidget(QDockWidget):
         self.update_banner_lbl = QLabel("")
         self.update_banner_lbl.setTextFormat(QT_PLAIN_TEXT)
         self.update_banner_lbl.setStyleSheet(
-            f"font-family: {UI_FONT_FAMILY}; font-size: 11.5px; font-weight: 600; color: #1E3A8A;"
+            f"font-family: {UI_FONT_FAMILY}; font-size: 12.5px; font-weight: 600; color: #1E40AF;"
         )
         ub_lay.addWidget(self.update_banner_lbl, 1)
 

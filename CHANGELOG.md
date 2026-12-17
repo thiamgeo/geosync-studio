@@ -4,6 +4,20 @@ Toutes les évolutions notables de **GeoSync Studio** sont documentées dans ce 
 
 ---
 
+## [1.0.4] — 2026-12-17
+
+### Ajouté
+- **Double moteur WebGIS (MapLibre GL JS & Leaflet Canvas) :** sélection directe du moteur cartographique et personnalisation sans code (4 thèmes visuels, couleurs d'accent, polices confort, popups ou panneau inspecteur latéral, bascules 3D / sombre / plein écran, fiche Info projet enrichie avec auteur et projection).
+- **Mise en page cartographique PNG haute résolution (`2480 × 1754`) :** planche diptyque type atlas sans chevauchement (bandeau titre, carte principale 100 % dégagée avec coordonnées sur les 4 bords, colonne latérale droite alignée bord à bord avec rose des vents à 4 pointes, grande légende hiérarchisée par couche avec titres en gras et symbologies indentées, échelle métrique, auteur et projection) + cadrage automatique *Zoom to Layer*.
+- **Panneaux WebGIS redimensionnables à la souris :** poignée verticale sur le panneau *Couches & Légende* (défaut `380 px`), poignée horizontale et bouton Agrandir/Réduire sur la *Table attributaire*.
+- **Barres de progression en pourcentage :** suivi en temps réel lors de l'export WebGIS en archive ZIP hors-ligne et du démarrage de l'aperçu local / Wi-Fi.
+
+### Corrigé & Amélioré
+- **Performance & étiquettes Leaflet :** passage au rendu Canvas haute vitesse (`preferCanvas: true`) et étiquettes QGIS fidèles avec halo et anti-chevauchement sans infobulles rectangulaires.
+- **Interface du plugin QGIS :** typographie agrandie plus lisible, restauration de la palette bleue vibrante d'origine et responsivité tablette/mobile WebGIS complétée.
+
+---
+
 ## [1.0.3] — 2026-12-13
 
 ### Ajouté

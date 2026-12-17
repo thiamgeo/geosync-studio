@@ -186,6 +186,20 @@ class WebGISProjectConfig:
     geoserver_base_url: str = ""
     workspace: str = ""
     docs_url: str = "https://thiamgeo.github.io/geosync-studio/"
+    project_crs: str = ""
+    engine: str = "maplibre"  # "maplibre" | "leaflet"
+    ui_theme: str = "modern"  # "modern" | "floating" | "dark" | "editorial"
+    accent_color: str = "#2563EB"
+    font_scale: str = "normal"  # "normal" | "large"
+    popup_mode: str = "popup"  # "popup" | "panel"
+    sidebar_position: str = "left"  # "left" | "right" | "collapsed"
+    description: str = ""
+    author: str = ""
+    enable_attribute_table: bool = True
+    enable_export_png: bool = True
+    enable_3d_tilt: bool = True
+    enable_theme_toggle: bool = True
+    enable_fullscreen: bool = True
 
 
 @dataclass

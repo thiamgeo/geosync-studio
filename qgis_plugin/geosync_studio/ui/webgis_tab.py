@@ -10,12 +10,13 @@ import threading
 import time
 import zipfile
 from pathlib import Path
+from typing import Callable
 
 _logger = logging.getLogger(__name__)
 
 from qgis.core import QgsProject, QgsVectorLayer
 from qgis.PyQt.QtCore import QByteArray, QSettings, QTimer, QUrl, pyqtSignal
-from qgis.PyQt.QtGui import QColor, QDesktopServices, QIntValidator, QPainter, QPixmap
+from qgis.PyQt.QtGui import QColor, QDesktopServices, QIcon, QIntValidator, QPainter, QPixmap
 from qgis.PyQt.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -95,8 +96,19 @@ def _render_qr_pixmap(url: str, size: int = 136) -> QPixmap:
     return pix
 
 
+def _make_color_swatch_icon(hex_color: str, size: int = 12) -> QIcon:
+    """Create a crisp square color swatch icon for accent color combos."""
+    pix = QPixmap(size, size)
+    pix.fill(QColor(hex_color))
+    painter = QPainter(pix)
+    painter.setPen(QColor(15, 23, 42, 65))
+    painter.drawRect(0, 0, size - 1, size - 1)
+    painter.end()
+    return QIcon(pix)
+
+
 class WebGISTab(QWidget):
-    """Step 4 tab for MapLibre WebGIS building, Cloudflare 24/7 hosting, LAN preview & QR sharing."""
+    """Step 4 tab for MapLibre/Leaflet WebGIS building, Cloudflare 24/7 hosting, LAN preview & QR sharing."""
 
     _cf_async_progress = pyqtSignal(int, str)
     _cf_async_done = pyqtSignal(bool, object, str)
@@ -109,6 +121,37 @@ class WebGISTab(QWidget):
         ("Topographique (Esri)", "topo"),
         ("Satellite (Esri)", "satellite"),
         ("Aucun fond", "none"),
+    ]
+    _ENGINES = [
+        ("MapLibre GL JS (WebGL)", "maplibre"),
+        ("Leaflet (Léger)", "leaflet"),
+    ]
+    _UI_THEMES = [
+        ("Clair moderne", "modern"),
+        ("Flottant (plein écran)", "floating"),
+        ("Sombre Studio", "dark"),
+        ("Institutionnel", "editorial"),
+    ]
+    _ACCENTS = [
+        ("Bleu Océan", "#2563EB"),
+        ("Émeraude", "#059669"),
+        ("Indigo", "#4F46E5"),
+        ("Ardoise", "#334155"),
+        ("Ambre", "#D97706"),
+        ("Corail", "#E11D48"),
+    ]
+    _FONT_SCALES = [
+        ("Standard (lisible)", "normal"),
+        ("Confort (grande)", "large"),
+    ]
+    _POPUP_MODES = [
+        ("Popup enrichi", "popup"),
+        ("Panneau latéral", "panel"),
+    ]
+    _SIDEBAR_POSITIONS = [
+        ("Ouvert à gauche", "left"),
+        ("Ouvert à droite", "right"),
+        ("Replié au démarrage", "collapsed"),
     ]
 
     def __init__(
@@ -212,14 +255,14 @@ class WebGISTab(QWidget):
         seg_l.addWidget(self.btn_mode_geoserver, 1)
         layout.addWidget(seg_bar)
 
-        # --- Card 1: Compact 2-column Map Parameters ---
+        # --- Card 1: Compact 2-column Map Parameters + No-Code UI/UX ---
         map_card = CardFrame(
             tr("Paramètres de la carte"),
-            tr("Carte interactive MapLibre GL JS • légende, popups, recherche et mesures"),
+            tr("Moteur MapLibre ou Leaflet • thème, popups, table et outils sans code"),
         )
         map_grid = QGridLayout()
         map_grid.setHorizontalSpacing(8)
-        map_grid.setVerticalSpacing(4)
+        map_grid.setVerticalSpacing(5)
         map_grid.setColumnStretch(0, 3)
         map_grid.setColumnStretch(1, 2)
 
@@ -235,24 +278,154 @@ class WebGISTab(QWidget):
         for label, key in self._BASEMAPS:
             self.basemap_combo.addItem(tr(label), key)
         self.basemap_combo.currentIndexChanged.connect(
-            lambda _idx=0: self._on_qgis_project_changed([], False)
+            lambda _idx=0: self._on_webgis_ui_option_changed()
         )
         map_grid.addWidget(self.basemap_combo, 1, 1)
+
+        map_grid.addWidget(FieldLabel(tr("Moteur cartographique")), 2, 0)
+        map_grid.addWidget(FieldLabel(tr("Thème visuel")), 2, 1)
+
+        self.engine_combo = QComboBox()
+        for label, key in self._ENGINES:
+            self.engine_combo.addItem(tr(label), key)
+        self.engine_combo.setToolTip(
+            tr("MapLibre GL JS (WebGL rapide, 3D, export PNG) ou Leaflet (léger, compatibilité maximale)")
+        )
+        self.engine_combo.currentIndexChanged.connect(
+            lambda _idx=0: self._on_webgis_ui_option_changed()
+        )
+        map_grid.addWidget(self.engine_combo, 3, 0)
+
+        self.theme_combo = QComboBox()
+        for label, key in self._UI_THEMES:
+            self.theme_combo.addItem(tr(label), key)
+        self.theme_combo.currentIndexChanged.connect(
+            lambda _idx=0: self._on_webgis_ui_option_changed()
+        )
+        map_grid.addWidget(self.theme_combo, 3, 1)
         map_card.body_layout.addLayout(map_grid)
 
         opts_row = QHBoxLayout()
-        opts_row.setSpacing(12)
+        opts_row.setSpacing(10)
         self.chk_search = QCheckBox(tr("Recherche"))
         self.chk_search.setChecked(True)
+        self.chk_search.toggled.connect(lambda _chk=False: self._on_webgis_ui_option_changed())
         self.chk_measure = QCheckBox(tr("Mesures"))
         self.chk_measure.setChecked(True)
+        self.chk_measure.toggled.connect(lambda _chk=False: self._on_webgis_ui_option_changed())
         self.chk_geo = QCheckBox(tr("Géolocalisation"))
         self.chk_geo.setChecked(True)
+        self.chk_geo.toggled.connect(lambda _chk=False: self._on_webgis_ui_option_changed())
         opts_row.addWidget(self.chk_search)
         opts_row.addWidget(self.chk_measure)
         opts_row.addWidget(self.chk_geo)
         opts_row.addStretch(1)
         map_card.body_layout.addLayout(opts_row)
+
+        opts_row2 = QHBoxLayout()
+        opts_row2.setSpacing(10)
+        self.chk_attr_table = QCheckBox(tr("Table attributaire"))
+        self.chk_attr_table.setChecked(True)
+        self.chk_attr_table.toggled.connect(lambda _chk=False: self._on_webgis_ui_option_changed())
+        self.chk_export_png = QCheckBox(tr("Export PNG"))
+        self.chk_export_png.setChecked(True)
+        self.chk_export_png.toggled.connect(lambda _chk=False: self._on_webgis_ui_option_changed())
+        self.chk_3d_tilt = QCheckBox(tr("Vue 3D"))
+        self.chk_3d_tilt.setChecked(True)
+        self.chk_3d_tilt.toggled.connect(lambda _chk=False: self._on_webgis_ui_option_changed())
+        self.chk_theme_toggle = QCheckBox(tr("Clair / Sombre"))
+        self.chk_theme_toggle.setChecked(True)
+        self.chk_theme_toggle.toggled.connect(lambda _chk=False: self._on_webgis_ui_option_changed())
+        opts_row2.addWidget(self.chk_attr_table)
+        opts_row2.addWidget(self.chk_export_png)
+        opts_row2.addWidget(self.chk_3d_tilt)
+        opts_row2.addWidget(self.chk_theme_toggle)
+        opts_row2.addStretch(1)
+        map_card.body_layout.addLayout(opts_row2)
+
+        self._ux_visible = False
+        self.ux_toggle_btn = QPushButton(tr("Personnalisation UI / UX ▸"))
+        self.ux_toggle_btn.setObjectName("GhostBtn")
+        self.ux_toggle_btn.setFocusPolicy(QT_NO_FOCUS)
+        self.ux_toggle_btn.setCursor(QT_POINTING_HAND)
+        self.ux_toggle_btn.clicked.connect(lambda _chk=False: self._toggle_ux_panel())
+        map_card.body_layout.addWidget(self.ux_toggle_btn)
+
+        self.ux_panel = QWidget()
+        self.ux_panel.setVisible(False)
+        ux_l = QVBoxLayout(self.ux_panel)
+        ux_l.setContentsMargins(0, 4, 0, 0)
+        ux_l.setSpacing(6)
+
+        ux_grid = QGridLayout()
+        ux_grid.setHorizontalSpacing(8)
+        ux_grid.setVerticalSpacing(4)
+        ux_grid.setColumnStretch(0, 1)
+        ux_grid.setColumnStretch(1, 1)
+
+        ux_grid.addWidget(FieldLabel(tr("Couleur d'accent")), 0, 0)
+        ux_grid.addWidget(FieldLabel(tr("Taille des textes")), 0, 1)
+
+        self.accent_combo = QComboBox()
+        for label, hex_val in self._ACCENTS:
+            self.accent_combo.addItem(_make_color_swatch_icon(hex_val), tr(label), hex_val)
+        self.accent_combo.currentIndexChanged.connect(
+            lambda _idx=0: self._on_webgis_ui_option_changed()
+        )
+        ux_grid.addWidget(self.accent_combo, 1, 0)
+
+        self.font_scale_combo = QComboBox()
+        for label, key in self._FONT_SCALES:
+            self.font_scale_combo.addItem(tr(label), key)
+        self.font_scale_combo.currentIndexChanged.connect(
+            lambda _idx=0: self._on_webgis_ui_option_changed()
+        )
+        ux_grid.addWidget(self.font_scale_combo, 1, 1)
+
+        ux_grid.addWidget(FieldLabel(tr("Affichage attributs")), 2, 0)
+        ux_grid.addWidget(FieldLabel(tr("Panneau couches")), 2, 1)
+
+        self.popup_mode_combo = QComboBox()
+        for label, key in self._POPUP_MODES:
+            self.popup_mode_combo.addItem(tr(label), key)
+        self.popup_mode_combo.currentIndexChanged.connect(
+            lambda _idx=0: self._on_webgis_ui_option_changed()
+        )
+        ux_grid.addWidget(self.popup_mode_combo, 3, 0)
+
+        self.sidebar_pos_combo = QComboBox()
+        for label, key in self._SIDEBAR_POSITIONS:
+            self.sidebar_pos_combo.addItem(tr(label), key)
+        self.sidebar_pos_combo.currentIndexChanged.connect(
+            lambda _idx=0: self._on_webgis_ui_option_changed()
+        )
+        ux_grid.addWidget(self.sidebar_pos_combo, 3, 1)
+        ux_l.addLayout(ux_grid)
+
+        ux_l.addWidget(FieldLabel(tr("Description")))
+        self.description_edit = QLineEdit()
+        self.description_edit.setPlaceholderText(tr("Courte note sur la carte ou les sources (optionnel)"))
+        self.description_edit.editingFinished.connect(lambda: self._on_webgis_ui_option_changed())
+        ux_l.addWidget(self.description_edit)
+
+        meta_row = QHBoxLayout()
+        meta_row.setSpacing(8)
+        auth_col = QVBoxLayout()
+        auth_col.setSpacing(3)
+        auth_col.addWidget(FieldLabel(tr("Auteur / organisme")))
+        self.author_edit = QLineEdit()
+        self.author_edit.setPlaceholderText(tr("ex. Direction SIG"))
+        self.author_edit.editingFinished.connect(lambda: self._on_webgis_ui_option_changed())
+        auth_col.addWidget(self.author_edit)
+        meta_row.addLayout(auth_col, 1)
+
+        self.chk_fullscreen = QCheckBox(tr("Bouton plein écran"))
+        self.chk_fullscreen.setChecked(True)
+        self.chk_fullscreen.toggled.connect(lambda _chk=False: self._on_webgis_ui_option_changed())
+        meta_row.addWidget(self.chk_fullscreen, 0, QT_ALIGN_VCENTER)
+        ux_l.addLayout(meta_row)
+
+        map_card.body_layout.addWidget(self.ux_panel)
         layout.addWidget(map_card)
 
         # --- Card 2: Cloudflare Pages 24/7 Hosting ---
@@ -335,7 +508,9 @@ class WebGISTab(QWidget):
         self.cf_progress = QProgressBar()
         self.cf_progress.setRange(0, 100)
         self.cf_progress.setValue(0)
-        self.cf_progress.setTextVisible(False)
+        self.cf_progress.setTextVisible(True)
+        self.cf_progress.setFormat("%p%")
+        self.cf_progress.setFixedHeight(18)
         self.cf_progress.setVisible(False)
         self.cf_card.body_layout.addWidget(self.cf_progress)
 
@@ -426,6 +601,15 @@ class WebGISTab(QWidget):
         self.live_sync_lbl.setStyleSheet("color: #64748B; font-size: 11px; font-weight: 600;")
         port_row.addWidget(self.live_sync_lbl, 0, QT_ALIGN_VCENTER)
         self.lan_card.body_layout.addLayout(port_row)
+
+        self.lan_progress = QProgressBar()
+        self.lan_progress.setRange(0, 100)
+        self.lan_progress.setValue(0)
+        self.lan_progress.setTextVisible(True)
+        self.lan_progress.setFormat("%p%")
+        self.lan_progress.setFixedHeight(18)
+        self.lan_progress.setVisible(False)
+        self.lan_card.body_layout.addWidget(self.lan_progress)
 
         lan_btns = QHBoxLayout()
         lan_btns.setSpacing(6)
@@ -593,9 +777,93 @@ class WebGISTab(QWidget):
             self.lan_source_combo.blockSignals(True)
             self.lan_source_combo.setCurrentIndex(lan_idx)
             self.lan_source_combo.blockSignals(False)
+        self._load_webgis_ui_settings()
         self._update_slug_preview()
         self._refresh_share_card()
         self._last_synced_fingerprint = self._compute_webgis_fingerprint()
+
+    def _toggle_ux_panel(self) -> None:
+        self._ux_visible = not self._ux_visible
+        self.ux_panel.setVisible(self._ux_visible)
+        self.ux_toggle_btn.setText(
+            tr("Personnalisation UI / UX ▾") if self._ux_visible else tr("Personnalisation UI / UX ▸")
+        )
+
+    @staticmethod
+    def _set_combo_by_data(combo: QComboBox, value: str) -> None:
+        idx = combo.findData(value)
+        if idx >= 0:
+            combo.blockSignals(True)
+            combo.setCurrentIndex(idx)
+            combo.blockSignals(False)
+
+    def _load_webgis_ui_settings(self) -> None:
+        s = QSettings()
+        self._set_combo_by_data(self.engine_combo, str(s.value("GeoSyncStudio/webgis_engine", "maplibre") or "maplibre"))
+        self._set_combo_by_data(self.theme_combo, str(s.value("GeoSyncStudio/webgis_ui_theme", "modern") or "modern"))
+        self._set_combo_by_data(self.accent_combo, str(s.value("GeoSyncStudio/webgis_accent", "#2563EB") or "#2563EB"))
+        self._set_combo_by_data(self.font_scale_combo, str(s.value("GeoSyncStudio/webgis_font_scale", "normal") or "normal"))
+        self._set_combo_by_data(self.popup_mode_combo, str(s.value("GeoSyncStudio/webgis_popup_mode", "popup") or "popup"))
+        self._set_combo_by_data(self.sidebar_pos_combo, str(s.value("GeoSyncStudio/webgis_sidebar_pos", "left") or "left"))
+
+        self.description_edit.blockSignals(True)
+        self.description_edit.setText(str(s.value("GeoSyncStudio/webgis_description", "") or ""))
+        self.description_edit.blockSignals(False)
+        self.author_edit.blockSignals(True)
+        self.author_edit.setText(str(s.value("GeoSyncStudio/webgis_author", "") or ""))
+        self.author_edit.blockSignals(False)
+
+        for key, chk in (
+            ("GeoSyncStudio/webgis_enable_attr_table", self.chk_attr_table),
+            ("GeoSyncStudio/webgis_enable_export_png", self.chk_export_png),
+            ("GeoSyncStudio/webgis_enable_3d_tilt", self.chk_3d_tilt),
+            ("GeoSyncStudio/webgis_enable_theme_toggle", self.chk_theme_toggle),
+            ("GeoSyncStudio/webgis_enable_fullscreen", self.chk_fullscreen),
+        ):
+            raw = s.value(key, True)
+            val = str(raw).strip().lower() not in ("false", "0", "no")
+            chk.blockSignals(True)
+            chk.setChecked(val)
+            chk.blockSignals(False)
+
+        is_maplibre = str(self.engine_combo.currentData() or "maplibre") == "maplibre"
+        self.chk_3d_tilt.setEnabled(is_maplibre)
+
+    def _on_webgis_ui_option_changed(self) -> None:
+        s = QSettings()
+        engine = str(self.engine_combo.currentData() or "maplibre")
+        self.chk_3d_tilt.setEnabled(engine == "maplibre")
+        s.setValue("GeoSyncStudio/webgis_engine", engine)
+        s.setValue("GeoSyncStudio/webgis_ui_theme", str(self.theme_combo.currentData() or "modern"))
+        s.setValue("GeoSyncStudio/webgis_accent", str(self.accent_combo.currentData() or "#2563EB"))
+        s.setValue("GeoSyncStudio/webgis_font_scale", str(self.font_scale_combo.currentData() or "normal"))
+        s.setValue("GeoSyncStudio/webgis_popup_mode", str(self.popup_mode_combo.currentData() or "popup"))
+        s.setValue("GeoSyncStudio/webgis_sidebar_pos", str(self.sidebar_pos_combo.currentData() or "left"))
+        s.setValue("GeoSyncStudio/webgis_description", self.description_edit.text().strip())
+        s.setValue("GeoSyncStudio/webgis_author", self.author_edit.text().strip())
+        s.setValue("GeoSyncStudio/webgis_enable_attr_table", bool(self.chk_attr_table.isChecked()))
+        s.setValue("GeoSyncStudio/webgis_enable_export_png", bool(self.chk_export_png.isChecked()))
+        s.setValue("GeoSyncStudio/webgis_enable_3d_tilt", bool(self.chk_3d_tilt.isChecked()))
+        s.setValue("GeoSyncStudio/webgis_enable_theme_toggle", bool(self.chk_theme_toggle.isChecked()))
+        s.setValue("GeoSyncStudio/webgis_enable_fullscreen", bool(self.chk_fullscreen.isChecked()))
+        self._on_qgis_project_changed([], False)
+
+    def _ui_config_kwargs(self) -> dict:
+        return {
+            "engine": str(self.engine_combo.currentData() or "maplibre"),
+            "ui_theme": str(self.theme_combo.currentData() or "modern"),
+            "accent_color": str(self.accent_combo.currentData() or "#2563EB"),
+            "font_scale": str(self.font_scale_combo.currentData() or "normal"),
+            "popup_mode": str(self.popup_mode_combo.currentData() or "popup"),
+            "sidebar_position": str(self.sidebar_pos_combo.currentData() or "left"),
+            "description": self.description_edit.text().strip(),
+            "author": self.author_edit.text().strip(),
+            "enable_attribute_table": self.chk_attr_table.isChecked(),
+            "enable_export_png": self.chk_export_png.isChecked(),
+            "enable_3d_tilt": self.chk_3d_tilt.isChecked(),
+            "enable_theme_toggle": self.chk_theme_toggle.isChecked(),
+            "enable_fullscreen": self.chk_fullscreen.isChecked(),
+        }
 
     def _on_lan_source_changed(self) -> None:
         mode_val = str(self.lan_source_combo.currentData() or "standalone")
@@ -765,6 +1033,7 @@ class WebGISTab(QWidget):
             "search": self.chk_search.isChecked(),
             "measure": self.chk_measure.isChecked(),
             "geo": self.chk_geo.isChecked(),
+            "ui": self._ui_config_kwargs(),
             "layers": layer_sigs,
         }
         raw = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
@@ -861,6 +1130,7 @@ class WebGISTab(QWidget):
         enable_live_reload: bool = False,
         dirty_data_layer_ids: set[str] | None = None,
         max_asset_bytes: int | None = None,
+        on_progress: Callable[[int, str], None] | None = None,
     ) -> Path:
         """Export active QGIS vector layers to GeoJSON + styles and generate standalone WebGIS."""
         layers = self._collect_target_layers()
@@ -895,8 +1165,12 @@ class WebGISTab(QWidget):
         web_layers: list[WebGISLayerConfig] = []
         bounds_list: list[list[float]] = []
 
-        for lyr in vector_layers:
+        total_vec = max(1, len(vector_layers))
+        for vec_idx, lyr in enumerate(vector_layers):
             pub = sanitize_identifier(lyr.published_name or lyr.name, "layer")
+            if on_progress is not None:
+                pct = int(10 + ((vec_idx + 1) / total_vec) * 60)
+                on_progress(pct, tr("Export couche {name}...", name=lyr.name))
             gj_path = data_dir / f"{pub}.geojson"
             cache_key = str(gj_path.resolve())
             existing_gz = sorted(data_dir.glob(f"{pub}.geojson.gz")) + sorted(
@@ -1007,6 +1281,7 @@ class WebGISTab(QWidget):
             )
 
         themes = qgis_adapter.extract_project_map_themes()
+        proj_crs = QgsProject.instance().crs().authid() or "EPSG:4326"
         cfg = WebGISProjectConfig(
             title=self.title_edit.text().strip() or qgis_adapter.get_project_title(),
             subtitle=tr("{count} couche(s) • GeoSync Studio", count=len(web_layers)),
@@ -1019,7 +1294,11 @@ class WebGISTab(QWidget):
             enable_search=self.chk_search.isChecked(),
             enable_measure=self.chk_measure.isChecked(),
             enable_geolocation=self.chk_geo.isChecked(),
+            project_crs=proj_crs,
+            **self._ui_config_kwargs(),
         )
+        if on_progress is not None:
+            on_progress(74, tr("Génération de la carte WebGIS..."))
         built_path = self._builder.build(
             cfg,
             out_path,
@@ -1088,6 +1367,7 @@ class WebGISTab(QWidget):
             )
 
         themes = qgis_adapter.extract_project_map_themes()
+        proj_crs = QgsProject.instance().crs().authid() or "EPSG:4326"
         cfg = WebGISProjectConfig(
             title=self.title_edit.text().strip() or qgis_adapter.get_project_title(),
             subtitle=f"GeoServer ({ws}) • Live Sync",
@@ -1102,6 +1382,8 @@ class WebGISTab(QWidget):
             enable_geolocation=self.chk_geo.isChecked(),
             geoserver_base_url=gs_cfg.normalized_url(),
             workspace=ws,
+            project_crs=proj_crs,
+            **self._ui_config_kwargs(),
         )
         return self._builder.build(cfg, target_dir)
 
@@ -1253,25 +1535,64 @@ class WebGISTab(QWidget):
         zip_path = Path(chosen)
         if zip_path.suffix.lower() != ".zip":
             zip_path = zip_path.with_suffix(".zip")
+
+        self.export_local_btn.setEnabled(False)
+        self.cf_progress.setVisible(True)
+        self.cf_progress.setValue(4)
+        self._set_cf_status("neutral", tr("Export ZIP..."), tr("Préparation des couches & styles..."))
+        QApplication.processEvents()
+
+        def _on_zip_progress(pct: int, msg: str) -> None:
+            self.cf_progress.setValue(max(0, min(100, int(pct))))
+            self._set_cf_status("neutral", tr("Export ZIP..."), msg)
+            QApplication.processEvents()
+
         try:
             with tempfile.TemporaryDirectory() as tmp_dir:
-                built_dir = Path(self.build_standalone_bundle(tmp_dir, embed_offline_js=True))
+                built_dir = Path(
+                    self.build_standalone_bundle(
+                        tmp_dir,
+                        embed_offline_js=True,
+                        on_progress=_on_zip_progress,
+                    )
+                )
                 zip_path.parent.mkdir(parents=True, exist_ok=True)
+                files = sorted(p for p in built_dir.rglob("*") if p.is_file())
+                total_files = max(1, len(files))
                 with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                    for file_path in sorted(built_dir.rglob("*")):
-                        if file_path.is_file():
-                            zf.write(file_path, file_path.relative_to(built_dir).as_posix())
+                    for idx, file_path in enumerate(files):
+                        zf.write(file_path, file_path.relative_to(built_dir).as_posix())
+                        pct = int(76 + ((idx + 1) / total_files) * 22)
+                        _on_zip_progress(
+                            pct,
+                            tr("Compression ZIP ({done}/{tot})...", done=idx + 1, tot=total_files),
+                        )
+            self.cf_progress.setValue(100)
             self._set_cf_status("ok", tr("ZIP prêt"), tr("Archive créée : {name}", name=zip_path.name))
             self._local_export_uri = zip_path.parent.as_uri()
             self._local_export_dir = str(zip_path)
             self._refresh_share_card()
         except Exception as exc:
+            self.cf_progress.setValue(0)
             self._set_cf_status("error", tr("Erreur"), tr("Erreur export : {exc}", exc=exc))
+        finally:
+            self.export_local_btn.setEnabled(True)
 
     def toggle_local_server(self) -> None:
         if self._server is not None and self._server.is_running:
             self._stop_local_server()
             return
+
+        self.lan_toggle_btn.setEnabled(False)
+        self.lan_progress.setVisible(True)
+        self.lan_progress.setValue(5)
+        self._set_lan_status("neutral", tr("Préparation..."), tr("Préparation des couches & styles..."))
+        QApplication.processEvents()
+
+        def _on_lan_progress(pct: int, msg: str) -> None:
+            self.lan_progress.setValue(max(0, min(100, int(pct))))
+            self._set_lan_status("neutral", tr("Préparation..."), msg)
+            QApplication.processEvents()
 
         try:
             gs_cfg = self.connection_tab.get_geoserver_config()
@@ -1282,6 +1603,7 @@ class WebGISTab(QWidget):
 
             use_geoserver = False
             if wanted_mode == "geoserver" and gs_cfg.normalized_url() and ws:
+                _on_lan_progress(12, tr("Vérification de GeoServer..."))
                 try:
                     with GeoServerClient(gs_cfg) as client:
                         client.test_connection()
@@ -1296,19 +1618,27 @@ class WebGISTab(QWidget):
                     fallback_note = tr("GeoServer indisponible ou couches non publiées — mode QGIS natif activé")
 
             if use_geoserver:
+                _on_lan_progress(35, tr("Synchronisation des styles SLD..."))
                 try:
                     self._sync_geoserver_styles_fast([])
                 except Exception as exc:
                     _logger.debug("Initial SLD sync before local GeoServer preview note: %s", exc)
+                _on_lan_progress(65, tr("Génération de la carte GeoServer..."))
                 dist_dir = base_dist / "geoserver_live"
                 self.build_geoserver_bundle(dist_dir)
                 self._server_mode = "geoserver"
             else:
                 dist_dir = base_dist / "local_preview"
-                self.build_standalone_bundle(dist_dir, embed_offline_js=False, enable_live_reload=True)
+                self.build_standalone_bundle(
+                    dist_dir,
+                    embed_offline_js=False,
+                    enable_live_reload=True,
+                    on_progress=_on_lan_progress,
+                )
                 self._server_mode = "standalone"
                 gs_cfg = None
             port = int(self.port_edit.text().strip() or "8765")
+            _on_lan_progress(88, tr("Démarrage du serveur local HTTP..."))
 
             self._server = WebGISServer(
                 dist_dir=dist_dir,
@@ -1328,11 +1658,15 @@ class WebGISTab(QWidget):
             self.lan_toggle_btn.setIcon(load_svg_icon("stop-red.svg"))
             self.lan_toggle_btn.style().unpolish(self.lan_toggle_btn)
             self.lan_toggle_btn.style().polish(self.lan_toggle_btn)
+            self.lan_progress.setValue(100)
             self._set_lan_status("ok", tr("En direct • :{port}", port=self._server.port), fallback_note)
             self.live_sync_lbl.setText(tr("Synchro en direct active"))
             self.live_sync_lbl.setStyleSheet("color: #059669; font-size: 11px; font-weight: 600;")
         except Exception as exc:
+            self.lan_progress.setValue(0)
             self._set_lan_status("error", tr("Erreur"), tr("Erreur : {exc}", exc=exc))
+        finally:
+            self.lan_toggle_btn.setEnabled(True)
 
     def _stop_local_server(self) -> None:
         self._tunnel.stop()
@@ -1344,6 +1678,8 @@ class WebGISTab(QWidget):
         self._lan_wifi_url = ""
         self._tunnel_url = ""
         self._refresh_share_card()
+        self.lan_progress.setValue(0)
+        self.lan_progress.setVisible(False)
         self.lan_toggle_btn.setText(tr("Démarrer l'aperçu"))
         self.lan_toggle_btn.setObjectName("PrimaryBtn")
         self.lan_toggle_btn.setIcon(load_svg_icon("play-white.svg"))

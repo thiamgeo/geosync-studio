@@ -569,6 +569,181 @@ class TestWebGISBuilder(unittest.TestCase):
             self.assertIn("() => zoomToAll(false)", app_js)
             self.assertIn('st.renderer === "rule_based"', app_js)
 
+    def test_custom_ui_ux_options_and_maplibre_upgrades(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            gj = tmp / "routes.geojson"
+            gj.write_text(
+                json.dumps(
+                    {
+                        "type": "FeatureCollection",
+                        "features": [
+                            {
+                                "type": "Feature",
+                                "geometry": {"type": "LineString", "coordinates": [[-17.45, 14.70], [-17.43, 14.72]]},
+                                "properties": {"fonction": "Route principale à 4 voies", "longueur": 14509.601265},
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            cfg = WebGISProjectConfig(
+                title="Atlas Routier",
+                mode="standalone",
+                engine="maplibre",
+                ui_theme="floating",
+                accent_color="#059669",
+                font_scale="large",
+                popup_mode="panel",
+                sidebar_position="right",
+                description="Réseau routier national",
+                author="Direction SIG",
+                project_crs="EPSG:32628",
+                layers=[
+                    WebGISLayerConfig(
+                        id="r1",
+                        name="Routes",
+                        published_name="routes",
+                        mode="geojson",
+                        geometry_type="line",
+                        style={"renderer": "single", "symbol": {"stroke_color": "#059669", "stroke_width": 3.0}},
+                    )
+                ],
+            )
+            out_dir = WebGISBuilder().build(cfg, tmp / "dist", geojson_sources={"routes": gj})
+            parsed = json.loads((out_dir / "config.json").read_text(encoding="utf-8"))
+            self.assertEqual(parsed["engine"], "maplibre")
+            self.assertEqual(parsed["ui_theme"], "floating")
+            self.assertEqual(parsed["accent_color"], "#059669")
+            self.assertEqual(parsed["font_scale"], "large")
+            self.assertEqual(parsed["popup_mode"], "panel")
+            self.assertEqual(parsed["sidebar_position"], "right")
+            self.assertEqual(parsed["description"], "Réseau routier national")
+            self.assertEqual(parsed["author"], "Direction SIG")
+            self.assertEqual(parsed["project_crs"], "EPSG:32628")
+
+            html_txt = (out_dir / "index.html").read_text(encoding="utf-8")
+            for token in (
+                'data-theme="floating"',
+                'data-font-scale="large"',
+                'data-sidebar-pos="right"',
+                'data-engine="maplibre"',
+                "--primary:#059669;",
+                "inspector-panel",
+                "attr-drawer",
+                "basemap-gallery",
+                "Plan Rues (Esri)",
+                "Clair (Esri)",
+                "Sombre (Esri)",
+                "Topographique (Esri)",
+                "Satellite (Esri)",
+                "btn-export-png",
+                "btn-export-layout",
+                "btn-export-raw",
+                "btn-tilt-3d",
+                "btn-theme-toggle",
+                "btn-project-info",
+                "info-close",
+                "btn-attr-table-mobile",
+                "btn-export-layout-mobile",
+                "sidebar-resizer",
+                "attr-resizer",
+                "attr-expand",
+                "Direction SIG",
+            ):
+                self.assertIn(token, html_txt)
+
+            css_txt = (out_dir / "style.css").read_text(encoding="utf-8")
+            self.assertIn("@media (max-width: 1120px)", css_txt)
+            self.assertIn("leaflet-gs-div-label", css_txt)
+            self.assertIn("--sidebar-w: 380px;", css_txt)
+            self.assertIn("--attr-h: 290px;", css_txt)
+            self.assertIn(".sidebar-resizer", css_txt)
+            self.assertIn(".attr-resizer", css_txt)
+
+            app_js = (out_dir / "app.js").read_text(encoding="utf-8")
+            for token in (
+                "preserveDrawingBuffer: true",
+                "highlight-src",
+                "pickFeatureTitle",
+                "formatAttrValueHtml",
+                "openInspectorPanel",
+                "openAttributeTable",
+                "toggleCategoryFilter",
+                "wirePanelResizers",
+                "__GEOSYNC_EXPORT_LAYOUT__",
+                "computeVisibleLayersBounds",
+                "const padFactor = isLayout ? 1.06 : 1.0;",
+                "Times New Roman",
+                "Légende",
+                "Projection : ",
+                "const W = isLayout ? 2480 : 1800;",
+                "const H = isLayout ? 1754 : 1200;",
+                "const swatchX = titleX + 26;",
+                "strokeRect(1828, 204, 588, 1432)",
+                'ctx.fillText("O", cx - 42, cy);',
+                'ctx.fillText("E", cx + 42, cy);',
+                'ctx.fillText("S", cx, cy + 40);',
+                "isGroup: true",
+            ):
+                self.assertIn(token, app_js)
+            self.assertNotIn("if (b.isGroup)", app_js)
+            self.assertNotIn('authorRaw + ", " + yearStr', app_js)
+
+    def test_leaflet_engine_generates_complete_self_contained_viewer(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            gj = tmp / "ecoles.geojson"
+            gj.write_text('{"type":"FeatureCollection","features":[]}', encoding="utf-8")
+            cfg = WebGISProjectConfig(
+                title="Carte Leaflet",
+                mode="standalone",
+                engine="leaflet",
+                ui_theme="dark",
+                layers=[
+                    WebGISLayerConfig(
+                        id="e1",
+                        name="Ecoles",
+                        published_name="ecoles",
+                        mode="geojson",
+                        geometry_type="point",
+                    )
+                ],
+            )
+            out_dir = WebGISBuilder().build(cfg, tmp / "dist", geojson_sources={"ecoles": gj})
+            html_txt = (out_dir / "index.html").read_text(encoding="utf-8")
+            self.assertIn("leaflet@1.9.4", html_txt)
+            self.assertIn('class="dark-mode"', html_txt)
+            self.assertIn('data-engine="leaflet"', html_txt)
+            self.assertIn("btn-export-layout", html_txt)
+            self.assertIn("btn-export-raw", html_txt)
+            self.assertNotIn("btn-tilt-3d", html_txt)
+            self.assertNotIn("btn-share", html_txt)
+            self.assertNotIn("share-modal", html_txt)
+
+            app_js = (out_dir / "app.js").read_text(encoding="utf-8")
+            for token in (
+                "L.map(",
+                "preferCanvas: true",
+                "refreshLeafletLabels",
+                "L.geoJSON(",
+                "L.tileLayer.wms(",
+                "buildPopupDom",
+                "openAttributeTable",
+                'DecompressionStream("gzip")',
+                "wirePanelResizers",
+                "__GEOSYNC_EXPORT_LAYOUT__",
+                "computeVisibleLayersBounds",
+                "const padFactor = isLayout ? 1.06 : 1.0;",
+                "Times New Roman",
+                "Projection : ",
+            ):
+                self.assertIn(token, app_js)
+            self.assertNotIn('authorRaw + ", " + yearStr', app_js)
+            self.assertNotIn("btn-share", app_js)
+            self.assertNotIn("share-modal", app_js)
+
 
 if __name__ == "__main__":
     unittest.main()

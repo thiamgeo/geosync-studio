@@ -96,7 +96,7 @@ UI_FONT_FAMILY = '"Segoe UI", "Helvetica Neue", "Noto Sans", sans-serif'
 def apply_crisp_ui_font(widget: QWidget) -> None:
     """Apply ClearType-hinted native UI font to a widget hierarchy (Qt5/Qt6 safe)."""
     font = QFont("Segoe UI" if sys.platform == "win32" else "")
-    font.setPixelSize(12)
+    font.setPixelSize(13)
     try:
         font.setStyleStrategy(_qt_enum(QFont, "StyleStrategy", "PreferAntialias"))
     except Exception as exc:
@@ -113,86 +113,88 @@ def build_dock_stylesheet() -> str:
     chevron_path = (_RESOURCES_DIR / "chevron-down.svg").as_posix()
     return f"""
 QWidget#GeoSyncRoot {{
-    background-color: #F1F5F9;
-    color: #0F172A;
+    background-color: #F4F5F7;
+    color: #18202C;
     font-family: {UI_FONT_FAMILY};
-    font-size: 12px;
+    font-size: 13px;
 }}
 QScrollArea {{
     background: transparent;
     border: none;
 }}
 QWidget#ScrollContent {{
-    background-color: #F1F5F9;
+    background-color: #F4F5F7;
 }}
 QFrame#BrandAccentBar {{
-    background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #1D4ED8, stop:1 #10B981);
-    min-height: 3px;
-    max-height: 3px;
+    background-color: #1D4ED8;
+    min-height: 2px;
+    max-height: 2px;
 }}
 QFrame#DockHeader {{
     background-color: #FFFFFF;
-    border-bottom: 1px solid #E2E8F0;
+    border-bottom: 1px solid #D1D5DB;
 }}
 QLabel#VersionPill {{
     background-color: #EFF6FF;
     color: #1E40AF;
     border: 1px solid #BFDBFE;
-    border-radius: 4px;
+    border-radius: 3px;
     padding: 1px 6px;
     font-family: {UI_FONT_FAMILY};
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 700;
 }}
 QFrame#StepperBar {{
-    background-color: #EFF3F8;
-    border: 1px solid #E2E8F0;
-    border-radius: 7px;
+    background-color: #FFFFFF;
+    border: none;
+    border-bottom: 1px solid #D1D5DB;
+    border-radius: 0px;
 }}
 QPushButton, QPushButton:focus, QPushButton:pressed {{
     outline: none;
 }}
 QPushButton#StepBtn {{
     background-color: transparent;
-    color: #475569;
-    border: 1px solid transparent;
-    border-radius: 5px;
-    padding: 5px 4px;
+    color: #4B5563;
+    border: none;
+    border-bottom: 2px solid transparent;
+    border-radius: 0px;
+    padding: 7px 6px;
     font-family: {UI_FONT_FAMILY};
-    font-size: 11px;
+    font-size: 12.5px;
     font-weight: 600;
 }}
 QPushButton#StepBtn:hover {{
-    color: #0F172A;
-    background-color: rgba(255, 255, 255, 0.75);
+    color: #111827;
+    background-color: #F8FAFC;
 }}
 QPushButton#StepBtn[done="true"] {{
-    color: #0F766E;
+    color: #166534;
 }}
 QPushButton#StepBtn[active="true"] {{
     background-color: #FFFFFF;
     color: #1E40AF;
-    border: 1px solid #CBD5E1;
-    border-bottom: 2px solid #1D4ED8;
+    border: none;
+    border-bottom: 2.5px solid #1D4ED8;
     font-weight: 700;
 }}
 QFrame#ModeSegment {{
-    background-color: #EFF3F8;
-    border: 1px solid #E2E8F0;
-    border-radius: 7px;
+    background-color: #EAECEF;
+    border: 1px solid #D1D5DB;
+    border-radius: 4px;
 }}
 QPushButton#SegmentBtn {{
     background-color: transparent;
-    color: #475569;
+    color: #4B5563;
     border: 1px solid transparent;
-    border-radius: 5px;
-    padding: 5px 5px;
+    border-radius: 3px;
+    padding: 6px 8px;
     font-family: {UI_FONT_FAMILY};
-    font-size: 11px;
+    font-size: 12.5px;
     font-weight: 600;
 }}
 QPushButton#SegmentBtn:hover {{
-    color: #0F172A;
+    color: #111827;
 }}
 QPushButton#SegmentBtn[active="true"] {{
     background-color: #FFFFFF;
@@ -202,59 +204,59 @@ QPushButton#SegmentBtn[active="true"] {{
 }}
 QFrame#Card {{
     background-color: #FFFFFF;
-    border: 1px solid #E2E8F0;
-    border-radius: 8px;
+    border: 1px solid #D1D5DB;
+    border-radius: 5px;
 }}
 QFrame#GuideBox {{
-    background-color: #F8FAFC;
-    border: 1px solid #E2E8F0;
-    border-left: 3px solid #1D4ED8;
-    border-radius: 6px;
+    background-color: #F8F9FB;
+    border: 1px solid #D8DEE6;
+    border-left: 2px solid #64748B;
+    border-radius: 4px;
 }}
 QFrame#SubtleGuideBox {{
-    background-color: #F8FAFC;
+    background-color: #F8F9FB;
     border: 1px solid #E2E8F0;
-    border-radius: 6px;
+    border-radius: 4px;
 }}
 QLabel#EmptyState {{
-    color: #64748B;
-    background-color: #F8FAFC;
+    color: #4B5563;
+    background-color: #F8F9FB;
     border: 1px dashed #CBD5E1;
-    border-radius: 6px;
+    border-radius: 4px;
     padding: 14px 12px;
     font-family: {UI_FONT_FAMILY};
-    font-size: 11px;
+    font-size: 12.5px;
 }}
 QFrame#DockFooter {{
     background-color: #FFFFFF;
-    border-top: 1px solid #E2E8F0;
+    border-top: 1px solid #D1D5DB;
 }}
 QLabel#CardTitle {{
-    color: #0F172A;
+    color: #18202C;
     font-family: {UI_FONT_FAMILY};
-    font-size: 13px;
+    font-size: 14.5px;
     font-weight: 700;
 }}
 QLabel#FieldLabel {{
-    color: #475569;
+    color: #334155;
     font-family: {UI_FONT_FAMILY};
-    font-size: 11px;
+    font-size: 12.5px;
     font-weight: 600;
 }}
 QLabel#MutedText {{
-    color: #64748B;
+    color: #4B5563;
     font-family: {UI_FONT_FAMILY};
-    font-size: 11px;
+    font-size: 12px;
 }}
 QLineEdit, QComboBox {{
     background-color: #FFFFFF;
-    color: #0F172A;
+    color: #18202C;
     border: 1px solid #CBD5E1;
-    border-radius: 5px;
-    padding: 4px 8px;
-    min-height: 22px;
+    border-radius: 4px;
+    padding: 5px 9px;
+    min-height: 26px;
     font-family: {UI_FONT_FAMILY};
-    font-size: 12px;
+    font-size: 13px;
 }}
 QComboBox {{
     padding-right: 28px;
@@ -267,9 +269,9 @@ QComboBox::drop-down {{
     subcontrol-position: top right;
     width: 26px;
     border-left: 1px solid #E2E8F0;
-    border-top-right-radius: 5px;
-    border-bottom-right-radius: 5px;
-    background-color: #F8FAFC;
+    border-top-right-radius: 4px;
+    border-bottom-right-radius: 4px;
+    background-color: #F8F9FB;
 }}
 QComboBox::drop-down:hover {{
     background-color: #EFF6FF;
@@ -281,25 +283,25 @@ QComboBox::down-arrow {{
 }}
 QComboBox QAbstractItemView {{
     background-color: #FFFFFF;
-    color: #0F172A;
+    color: #18202C;
     border: 1px solid #CBD5E1;
     selection-background-color: #EFF6FF;
     selection-color: #1E40AF;
     outline: 0;
-    padding: 3px;
+    padding: 4px;
     font-family: {UI_FONT_FAMILY};
-    font-size: 12px;
+    font-size: 13px;
 }}
 QPushButton#PrimaryBtn {{
     background-color: #1E40AF;
     color: #FFFFFF;
     font-family: {UI_FONT_FAMILY};
     font-weight: 600;
-    font-size: 12px;
+    font-size: 13px;
     border: 1px solid #1E3A8A;
-    border-radius: 6px;
-    padding: 6px 14px;
-    min-height: 24px;
+    border-radius: 4px;
+    padding: 7px 14px;
+    min-height: 28px;
 }}
 QPushButton#PrimaryBtn:hover {{
     background-color: #1D4ED8;
@@ -313,17 +315,17 @@ QPushButton#PrimaryBtn:disabled {{
 }}
 QPushButton#SecondaryBtn {{
     background-color: #FFFFFF;
-    color: #0F172A;
+    color: #18202C;
     font-family: {UI_FONT_FAMILY};
     font-weight: 600;
-    font-size: 12px;
+    font-size: 13px;
     border: 1px solid #CBD5E1;
-    border-radius: 6px;
-    padding: 5px 10px;
-    min-height: 24px;
+    border-radius: 4px;
+    padding: 6px 12px;
+    min-height: 28px;
 }}
 QPushButton#SecondaryBtn:hover {{
-    background-color: #F8FAFC;
+    background-color: #F8F9FB;
     border-color: #94A3B8;
 }}
 QPushButton#DangerBtn {{
@@ -331,11 +333,11 @@ QPushButton#DangerBtn {{
     color: #B91C1C;
     font-family: {UI_FONT_FAMILY};
     font-weight: 600;
-    font-size: 12px;
+    font-size: 13px;
     border: 1px solid #FCA5A5;
-    border-radius: 6px;
-    padding: 6px 14px;
-    min-height: 24px;
+    border-radius: 4px;
+    padding: 7px 14px;
+    min-height: 28px;
 }}
 QPushButton#DangerBtn:hover {{
     background-color: #FEE2E2;
@@ -350,8 +352,8 @@ QPushButton#GhostBtn {{
     font-family: {UI_FONT_FAMILY};
     font-weight: 600;
     border: none;
-    padding: 3px 6px;
-    font-size: 11px;
+    padding: 4px 7px;
+    font-size: 12.5px;
 }}
 QPushButton#GhostBtn:hover {{
     background-color: #EFF6FF;
@@ -363,69 +365,73 @@ QPushButton#CompactBtn {{
     font-family: {UI_FONT_FAMILY};
     font-weight: 600;
     border: 1px solid #CBD5E1;
-    border-radius: 5px;
-    padding: 3px 9px;
-    min-height: 20px;
-    font-size: 11px;
+    border-radius: 4px;
+    padding: 4px 10px;
+    min-height: 24px;
+    font-size: 12px;
 }}
 QPushButton#CompactBtn:hover {{
     background-color: #F1F5F9;
     border-color: #94A3B8;
 }}
 QCheckBox {{
-    color: #1E293B;
+    color: #18202C;
     font-family: {UI_FONT_FAMILY};
-    font-size: 12px;
+    font-size: 13px;
     spacing: 6px;
 }}
 QTableWidget {{
     background-color: #FFFFFF;
-    alternate-background-color: #F8FAFC;
-    border: 1px solid #E2E8F0;
-    border-radius: 6px;
-    gridline-color: #F1F5F9;
+    alternate-background-color: #F8F9FB;
+    border: 1px solid #D1D5DB;
+    border-radius: 4px;
+    gridline-color: #E5E7EB;
     selection-background-color: #EFF6FF;
-    selection-color: #0F172A;
+    selection-color: #18202C;
     font-family: {UI_FONT_FAMILY};
-    font-size: 11px;
+    font-size: 12.5px;
 }}
 QTableWidget::item {{
-    padding: 3px 4px;
+    padding: 4px 6px;
     font-family: {UI_FONT_FAMILY};
-    font-size: 11px;
+    font-size: 12.5px;
 }}
 QHeaderView::section {{
-    background-color: #F8FAFC;
-    color: #475569;
+    background-color: #F8F9FB;
+    color: #334155;
     font-family: {UI_FONT_FAMILY};
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 700;
     border: none;
-    border-bottom: 1px solid #E2E8F0;
-    padding: 5px 4px;
+    border-bottom: 1px solid #D1D5DB;
+    padding: 6px 6px;
 }}
 QProgressBar {{
-    background-color: #E2E8F0;
-    border: none;
-    border-radius: 3px;
-    min-height: 5px;
-    max-height: 5px;
+    background-color: #E5E7EB;
+    color: #FFFFFF;
+    border: 1px solid #D1D5DB;
+    border-radius: 4px;
+    text-align: center;
+    font-family: {UI_FONT_FAMILY};
+    font-size: 11.5px;
+    font-weight: 700;
+    min-height: 16px;
 }}
 QProgressBar::chunk {{
-    background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #1D4ED8, stop:1 #10B981);
+    background-color: #1D4ED8;
     border-radius: 3px;
 }}
 QTextEdit {{
-    background-color: #F8FAFC;
-    color: #1E293B;
-    border: 1px solid #E2E8F0;
-    border-radius: 5px;
+    background-color: #F8F9FB;
+    color: #18202C;
+    border: 1px solid #D1D5DB;
+    border-radius: 4px;
     font-family: "Cascadia Mono", Consolas, "Courier New", monospace;
-    font-size: 11px;
+    font-size: 12px;
 }}
 QScrollBar:vertical {{
     background: transparent;
-    width: 6px;
+    width: 7px;
     margin: 2px 0;
 }}
 QScrollBar::handle:vertical {{
@@ -571,19 +577,19 @@ class StatusBadge(QFrame):
 
         if self._compact:
             self.setStyleSheet(
-                f"QFrame {{ background-color: {bg}; border: 1px solid {border}; border-radius: 10px; }}"
+                f"QFrame {{ background-color: {bg}; border: 1px solid {border}; border-radius: 4px; }}"
             )
             self._dot.setStyleSheet("border: none; background: transparent;")
             self._lbl.setStyleSheet(
-                f"color: {fg}; font-family: {UI_FONT_FAMILY}; font-size: 11px; font-weight: 700; border: none; background: transparent;"
+                f"color: {fg}; font-family: {UI_FONT_FAMILY}; font-size: 12px; font-weight: 700; border: none; background: transparent;"
             )
         else:
             self.setStyleSheet(
-                f"QFrame {{ background-color: {bg}; border: 1px solid {border}; border-radius: 7px; }}"
+                f"QFrame {{ background-color: {bg}; border: 1px solid {border}; border-radius: 4px; }}"
             )
             self._dot.setStyleSheet("border: none; background: transparent; padding-top: 1px;")
             self._lbl.setStyleSheet(
-                f"color: {fg}; font-family: {UI_FONT_FAMILY}; font-size: 11.5px; font-weight: 500; border: none; background: transparent;"
+                f"color: {fg}; font-family: {UI_FONT_FAMILY}; font-size: 12.5px; font-weight: 500; border: none; background: transparent;"
             )
 
 
@@ -611,9 +617,9 @@ class CollapsibleGuideBox(QFrame):
         self.title_lbl = QLabel(title)
         self.title_lbl.setTextFormat(QT_PLAIN_TEXT)
         self.title_lbl.setStyleSheet(
-            f"color: #475569; font-family: {UI_FONT_FAMILY}; font-weight: 600; font-size: 11px;"
+            f"color: #334155; font-family: {UI_FONT_FAMILY}; font-weight: 600; font-size: 12px;"
             if subtle
-            else f"color: #27272A; font-family: {UI_FONT_FAMILY}; font-weight: 700; font-size: 12px;"
+            else f"color: #18202C; font-family: {UI_FONT_FAMILY}; font-weight: 700; font-size: 13px;"
         )
         self.title_lbl.setWordWrap(True)
         header.addWidget(self.title_lbl, 1)
@@ -629,7 +635,7 @@ class CollapsibleGuideBox(QFrame):
         self.body_lbl = QLabel(body_html)
         self.body_lbl.setTextFormat(QT_RICH_TEXT)
         self.body_lbl.setStyleSheet(
-            f"color: #52525B; font-family: {UI_FONT_FAMILY}; font-size: 11px; line-height: 1.35;"
+            f"color: #475569; font-family: {UI_FONT_FAMILY}; font-size: 12.5px; line-height: 1.4;"
         )
         self.body_lbl.setWordWrap(True)
         self.body_lbl.setOpenExternalLinks(True)
