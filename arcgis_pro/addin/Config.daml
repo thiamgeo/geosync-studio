@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ArcGIS defaultAssembly="GeoSyncStudioArcGIS.dll" defaultNamespace="GeoSyncStudioArcGIS"
+        xmlns="http://schemas.esri.com/DADF/Registry"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://schemas.esri.com/DADF/Registry file:///C:/Program%20Files/ArcGIS/Pro/bin/ArcGIS.Desktop.Framework.xsd">
+
+  <AddInInfo id="{f4e9b2a1-7c6d-4b8e-9a12-5d3f8c2a1040}" version="1.0.4" desktopVersion="3.7">
+    <Name>GeoSync Studio</Name>
+    <Description>Publiez vos cartes ArcGIS Pro vers GeoServer, GeoNode et WebGIS interactif 24h/24 (MapLibre / Leaflet, mise en page PNG atlas, aperçu Wi-Fi).</Description>
+    <Image>Images\GeoSync32.png</Image>
+    <Author>Cheikh THIAM</Author>
+    <Company>thiamgeo</Company>
+    <Date>18/12/2026 14:00:00</Date>
+    <Subject>Mapping, WebGIS, Geoprocessing</Subject>
+  </AddInInfo>
+
+  <dependencies>
+    <dependency name="ArcGIS.Desktop.Framework" />
+    <dependency name="ArcGIS.Desktop.Core" />
+    <dependency name="ArcGIS.Desktop.Mapping" />
+    <dependency name="ArcGIS.Desktop.GeoProcessing" />
+  </dependencies>
+
+  <modules>
+    <insertModule id="GeoSyncStudio_Module" className="GeoSyncModule" autoLoad="true" caption="GeoSync Studio">
+      <tabs>
+        <tab id="GeoSyncStudio_Tab" caption="GeoSync Studio" keytip="GS">
+          <group refID="GeoSyncStudio_MainGroup" />
+        </tab>
+      </tabs>
+
+      <groups>
+        <group id="GeoSyncStudio_MainGroup" caption="GeoSync Studio" keytip="G1" appearsOnAddInTab="true">
+          <button refID="GeoSyncStudio_ShowDockPaneButton" size="large" />
+          <button refID="GeoSyncStudio_QuickWebGISButton" size="large" />
+          <button refID="GeoSyncStudio_OpenDocsButton" size="large" />
+        </group>
+      </groups>
+
+      <controls>
+        <button id="GeoSyncStudio_ShowDockPaneButton"
+                caption="Ouvrir&#x0a;GeoSync"
+                className="ShowDockPaneButton"
+                keytip="B1"
+                loadOnClick="true"
+                smallImage="Images\GeoSync16.png"
+                largeImage="Images\GeoSync32.png">
+          <tooltip heading="GeoSync Studio">
+            Ouvrir le panneau GeoSync Studio (Connexion, Couches à cocher, Publication &amp; WebGIS).
+          </tooltip>
+        </button>
+
+        <button id="GeoSyncStudio_QuickWebGISButton"
+                caption="WebGIS &amp;&#x0a;Mise en page"
+                className="QuickWebGISButton"
+                keytip="B2"
+                loadOnClick="true"
+                smallImage="Images\GeoSync16.png"
+                largeImage="Images\GeoSync32.png">
+          <tooltip heading="WebGIS &amp; Mise en page">
+            Accéder directement à la création de cartes WebGIS (MapLibre / Leaflet), Cloudflare Pages, aperçu Wi-Fi et export mise en page PNG.
+          </tooltip>
+        </button>
+
+        <button id="GeoSyncStudio_OpenDocsButton"
+                caption="Documentation"
+                className="OpenDocsButton"
+                keytip="B3"
+                loadOnClick="true"
+                smallImage="Images\GeoSync16.png"
+                largeImage="Images\GeoSync32.png">
+          <tooltip heading="Documentation GeoSync Studio">
+            Ouvrir le guide complet GeoSync Studio dans le navigateur.
+          </tooltip>
+        </button>
+      </controls>
+
+      <dockPanes>
+        <dockPane id="GeoSyncStudio_DockPane"
+                  caption="GeoSync Studio"
+                  className="GeoSyncDockPaneViewModel"
+                  dock="right"
+                  dockWith="esri_core_contentsDockPane">
+          <content className="GeoSyncDockPaneView" />
+        </dockPane>
+      </dockPanes>
+    </insertModule>
+  </modules>
+</ArcGIS>

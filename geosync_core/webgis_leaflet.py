@@ -617,6 +617,10 @@ def render_leaflet_js() -> str:
       if (visible && !map.hasLayer(entry.wms)) entry.wms.addTo(map);
       else if (!visible && map.hasLayer(entry.wms)) map.removeLayer(entry.wms);
     }
+    if (entry.image) {
+      if (visible && !map.hasLayer(entry.image)) entry.image.addTo(map);
+      else if (!visible && map.hasLayer(entry.image)) map.removeLayer(entry.image);
+    }
     scheduleLeafletLabels();
   }
 
@@ -626,6 +630,9 @@ def render_leaflet_js() -> str:
     if (!entry) return;
     if (entry.wms && typeof entry.wms.setOpacity === "function") {
       entry.wms.setOpacity(opacity);
+    }
+    if (entry.image && typeof entry.image.setOpacity === "function") {
+      entry.image.setOpacity(opacity);
     }
     for (const part of entry.parts) {
       part.eachLayer((sub) => {
@@ -761,6 +768,18 @@ def render_leaflet_js() -> str:
     return part;
   }
 
+  function resolveLeafletImageUrl(layer) {
+    const inlineImgs = window.__GEOSYNC_IMAGES__ || {};
+    if (window.location.protocol === "file:" && inlineImgs[layer.published_name]) {
+      return inlineImgs[layer.published_name];
+    }
+    if (layer.data_url) {
+      const sep = layer.data_url.includes("?") ? "&" : "?";
+      return layer.data_url + sep + "_v=" + encodeURIComponent(config.build_version || syncVersion);
+    }
+    return inlineImgs[layer.published_name] || "";
+  }
+
   function addDataLayersToMap() {
     const orderedBottomToTop = [...(config.layers || [])].reverse();
     orderedBottomToTop.forEach((layer, idx) => {
@@ -779,10 +798,24 @@ def render_leaflet_js() -> str:
           pane: paneName
         });
         if (vis) wmsLyr.addTo(map);
-        leafletLayerGroups.set(layer.published_name, { paneName, renderer: null, parts: [], wms: wmsLyr });
+        leafletLayerGroups.set(layer.published_name, { paneName, renderer: null, parts: [], wms: wmsLyr, image: null });
+      } else if (layer.mode === "image") {
+        const b = Array.isArray(layer.bounds) && layer.bounds.length === 4 ? layer.bounds.map(Number) : null;
+        if (b && b.every(Number.isFinite)) {
+          const imgUrl = resolveLeafletImageUrl(layer);
+          const imgLyr = L.imageOverlay(imgUrl, [[b[1], b[0]], [b[3], b[2]]], {
+            opacity: opacity,
+            pane: paneName,
+            crossOrigin: "anonymous"
+          });
+          if (vis) imgLyr.addTo(map);
+          leafletLayerGroups.set(layer.published_name, { paneName, renderer: null, parts: [], wms: null, image: imgLyr });
+        } else {
+          leafletLayerGroups.set(layer.published_name, { paneName, renderer: null, parts: [], wms: null, image: null });
+        }
       } else {
         const renderer = L.canvas({ pane: paneName, padding: 0.5, tolerance: 6 });
-        leafletLayerGroups.set(layer.published_name, { paneName, renderer, parts: [], wms: null });
+        leafletLayerGroups.set(layer.published_name, { paneName, renderer, parts: [], wms: null, image: null });
       }
     });
   }
@@ -1231,6 +1264,30 @@ def render_leaflet_js() -> str:
           renderSwatchHtml(rule.symbol) + "<span>" + escapeHtml(rule.label || "Règle") + "</span></div>"
         );
       }
+    } else if (st.renderer === "raster") {
+      if (Array.isArray(st.classes) && st.classes.length) {
+        for (const cls of st.classes) {
+          const cHex = escapeHtml(cls.color || "#64748B");
+          items.push(
+            '<div class="legend-item">' +
+            '<span class="legend-swatch polygon" style="background:' + cHex + ';border:1px solid rgba(15,23,42,0.22);"></span>' +
+            "<span>" + escapeHtml(cls.label || "") + "</span></div>"
+          );
+        }
+      } else if (Array.isArray(st.gradient) && st.gradient.length >= 2) {
+        const stopsCss = st.gradient.map((c) => escapeHtml(c)).join(", ");
+        items.push(
+          '<div class="legend-raster-ramp">' +
+          '<div class="legend-ramp-bar" style="background:linear-gradient(to right, ' + stopsCss + ');"></div>' +
+          '<div class="legend-ramp-labels"><span>' + escapeHtml(st.min_label || "") + "</span><span>" + escapeHtml(st.max_label || "") + "</span></div>" +
+          "</div>"
+        );
+      } else {
+        items.push(
+          '<div class="legend-item">' +
+          renderSwatchHtml(st.symbol) + "<span>" + escapeHtml(layer.name) + "</span></div>"
+        );
+      }
     } else {
       items.push(
         '<div class="legend-item">' +
@@ -1361,9 +1418,11 @@ def render_leaflet_js() -> str:
       if (grpKey && collapsedGroups.has(grpKey)) return;
 
       const featBadge =
-        typeof layer.feature_count === "number" && layer.feature_count > 0
-          ? '<span class="layer-count-pill">' + Number(layer.feature_count).toLocaleString("fr-FR") + "</span>"
-          : "";
+        layer.mode === "image"
+          ? '<span class="layer-count-pill">Raster</span>'
+          : (typeof layer.feature_count === "number" && layer.feature_count > 0
+              ? '<span class="layer-count-pill">' + Number(layer.feature_count).toLocaleString("fr-FR") + "</span>"
+              : "");
       const cachedStatus = layerStatusText.get(layer.published_name) || "";
       const statusHtml =
         '<span class="layer-status-pill' +
@@ -2178,7 +2237,7 @@ def render_leaflet_js() -> str:
         syncVersion += 1;
       }
       if (reloadRequired) {
-        showToast("Mise à jour QGIS (v" + syncVersion + ")...", 1500);
+        showToast("Synchronisation de la carte (v" + syncVersion + ")...", 1500);
         setTimeout(() => window.location.reload(), 250);
         return;
       }

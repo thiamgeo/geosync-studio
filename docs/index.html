@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GeoSync Studio pour QGIS — Documentation</title>
+  <title>GeoSync Studio — Documentation (QGIS &amp; ArcGIS Pro)</title>
   <link rel="icon" type="image/svg+xml" href="logo.svg" />
   <link rel="stylesheet" href="style.css" />
 </head>
@@ -15,7 +15,7 @@
         <img src="logo.svg" alt="GeoSync Studio" />
         <div>
           <span class="brand-title">GeoSync Studio</span>
-          <span class="brand-sub">Documentation v1.0.4</span>
+          <span class="brand-sub">QGIS &amp; ArcGIS Pro &middot; v1.0.4</span>
         </div>
       </a>
       <div class="search-wrap">
@@ -27,18 +27,29 @@
     <nav class="sidebar-nav" aria-label="Navigation documentation">
       <div class="nav-section-label">Démarrage</div>
       <a href="#presentation" class="active">Présentation</a>
-      <a href="#installation">Installation dans QGIS</a>
-      <a href="#demarrage-rapide">Tutoriel rapide</a>
+      <a href="#mise-en-page-atlas">Mise en page Atlas PNG (300 DPI)</a>
+      <a href="#installation-qgis">Installation dans QGIS</a>
+      <a href="#installation-arcgis">Installation dans ArcGIS Pro</a>
 
-      <div class="nav-section-label">Guide de l'interface</div>
+      <div class="nav-section-label">Guide ArcGIS Pro 3.x</div>
+      <a href="#arcgis-addin">Panneau ancrable (4 étapes)</a>
+      <a href="#arcgis-rasters" class="sub">Vecteur &amp; Raster (CIM v3)</a>
+      <a href="#arcgis-livesync" class="sub">Synchro auto en direct (SSE)</a>
+      <a href="#arcgis-pyt" class="sub">Outils de géotraitement (.pyt)</a>
+
+      <div class="nav-section-label">Guide QGIS (3.28 &ndash; 4.x)</div>
+      <a href="#demarrage-rapide">Tutoriel rapide QGIS</a>
       <a href="#etape-connexion">1. Connexion GeoServer &amp; PostGIS</a>
       <a href="#etape-couches">2. Couches &amp; Santé du projet</a>
       <a href="#etape-publication">3. Publication, Live Sync &amp; GeoNode</a>
       <a href="#geoserver-rendu" class="sub">Aperçu WMS GeoServer</a>
       <a href="#geonode-connecteur" class="sub">Connecteur GeoNode (API v2)</a>
-      <a href="#etape-webgis">4. Carte WebGIS &amp; Partage</a>
+
+      <div class="nav-section-label">WebGIS, Moteurs &amp; Partage</div>
+      <a href="#etape-webgis">4. Carte WebGIS &amp; Diffusion</a>
+      <a href="#webgis-ui-ux" class="sub">Thèmes UI/UX &amp; Ergonomie</a>
       <a href="#cloudflare-token" class="sub">Token API Cloudflare</a>
-      <a href="#visionneuse-maplibre" class="sub">Visionneuse MapLibre GL JS</a>
+      <a href="#visionneuse-maplibre" class="sub">Visionneuse interactive</a>
 
       <div class="nav-section-label">Équipe &amp; Référence</div>
       <a href="#profils-equipe">Profils d'équipe (.geosync.json)</a>
@@ -58,13 +69,13 @@
   <div class="main-wrap">
     <div class="mobile-bar">
       <button type="button" class="menu-btn" id="mobile-menu-btn">Menu</button>
-      <strong>GeoSync Studio — Documentation</strong>
+      <strong>GeoSync Studio &mdash; Documentation</strong>
     </div>
 
     <main class="doc-container">
       <div class="breadcrumb">
         <div>
-          <a href="#presentation">Accueil</a> / GeoSync Studio pour QGIS
+          <a href="#presentation">Accueil</a> / GeoSync Studio (QGIS &amp; ArcGIS Pro)
         </div>
         <div class="top-actions">
           <a href="https://plugins.qgis.org/plugins/geosync_studio/" target="_blank" rel="noopener noreferrer">Catalogue QGIS</a>
@@ -74,56 +85,221 @@
       </div>
 
       <section class="doc-section" id="presentation">
-        <h1>GeoSync Studio pour QGIS</h1>
+        <h1>GeoSync Studio pour QGIS &amp; ArcGIS Pro</h1>
         <p>
-          <strong>GeoSync Studio</strong> est une extension open-source pour <strong>QGIS (3.28 à 4.x, Qt5 et Qt6)</strong>
-          permettant de publier des projets cartographiques vers <strong>GeoServer</strong> et <strong>GeoNode (API v2)</strong>,
-          ainsi que de générer et diffuser des cartes WebGIS <strong>MapLibre GL JS</strong> en réseau local (Wi-Fi) ou en ligne
-          sur <strong>Cloudflare Pages</strong>.
+          <strong>GeoSync Studio</strong> est une suite open-source réunissant un moteur Python indépendant (<code>geosync_core</code>)
+          et deux extensions natives pour <strong>QGIS (3.28 &agrave; 4.x, Qt5/Qt6)</strong> et <strong>ArcGIS Pro (3.x, .NET 10 / Python 3.13)</strong>.
+          Elle permet de publier des projets <strong>vecteurs et rasters</strong> vers <strong>GeoServer</strong> et <strong>GeoNode (API v2)</strong>,
+          de diffuser des cartes WebGIS interactives (<strong>MapLibre GL JS</strong> ou <strong>Leaflet Canvas</strong>) sans limite de stockage,
+          et d'exporter directement des <strong>mises en page cartographiques Atlas PNG 300 DPI</strong> prêtes à l'emploi.
         </p>
-        <p>
-          L'extension suit automatiquement la langue configurée dans QGIS (français ou anglais), applique une politique strictement
-          <strong>non destructive</strong> sur les workspaces existants, réutilise les connexions PostgreSQL/PostGIS de QGIS ou exporte
-          en GeoPackage sans configuration, convertit les symbologies en SLD 1.1 avec symboles SVG embarqués et met à jour les styles
-          modifiés par empreinte SHA-256.
-        </p>
+
+        <div class="platform-grid">
+          <div class="platform-card">
+            <h3>Extension QGIS (3.28 &ndash; 4.x)</h3>
+            <p>Publiée dans le dépôt officiel des extensions QGIS (bilingue FR / EN, Qt5 &amp; Qt6).</p>
+            <ul>
+              <li>Installation directe par recherche dans QGIS</li>
+              <li>PostGIS direct (<code>QgsAuthManager</code>) ou GeoPackage auto</li>
+              <li>SLD 1.1 + SVG paramétriques + Live Sync SHA-256</li>
+              <li>WebGIS MapLibre / Leaflet, Cloudflare, Wi-Fi &amp; Atlas PNG</li>
+            </ul>
+            <div class="card-links"><a href="#installation-qgis">Installer dans QGIS &rarr;</a></div>
+          </div>
+          <div class="platform-card">
+            <h3>Extension ArcGIS Pro (3.x)</h3>
+            <p>Panneau ancrable natif (<code>.esriAddinX</code>) doublé d'une boîte à outils Python (<code>.pyt</code>).</p>
+            <ul>
+              <li>Onglet dédié dans le ruban et cases à cocher Vecteur &amp; Raster</li>
+              <li>Fidélité CIM v3 (couleurs LAB/HSV, rampes, étiquettes TOC exactes)</li>
+              <li>Synchronisation automatique en direct (ArcGIS Pro &rarr; WebGIS SSE)</li>
+              <li>WebGIS MapLibre / Leaflet, Cloudflare, ZIP &amp; Atlas PNG</li>
+            </ul>
+            <div class="card-links"><a href="#installation-arcgis">Installer dans ArcGIS Pro &rarr;</a></div>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Fonctionnalité</th>
+                <th>QGIS (3.28 &ndash; 4.x)</th>
+                <th>ArcGIS Pro (3.x)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Interface dédiée en 4 étapes</strong></td>
+                <td>Panneau ancrable PyQt (FR / EN)</td>
+                <td>DockPane natif C#/WPF + boîte à outils <code>.pyt</code></td>
+              </tr>
+              <tr>
+                <td><strong>Couches vecteurs &amp; rasters</strong></td>
+                <td>Vecteurs, rasters, styles QML/SLD, thèmes de carte</td>
+                <td>Vecteurs &amp; rasters groupés (<code>longName</code>), coloriseurs CIM v3</td>
+              </tr>
+              <tr>
+                <td><strong>Moteurs WebGIS autonomes</strong></td>
+                <td>MapLibre GL JS (WebGL, 3D) &amp; Leaflet Canvas</td>
+                <td>MapLibre GL JS (WebGL, 3D) &amp; Leaflet Canvas</td>
+              </tr>
+              <tr>
+                <td><strong>Mise en page Atlas PNG 300 DPI</strong></td>
+                <td>Oui (<code>2480 &times; 1754</code> px, légende &amp; 4&times;4 coordonnées)</td>
+                <td>Oui (<code>2480 &times; 1754</code> px, légende &amp; 4&times;4 coordonnées)</td>
+              </tr>
+              <tr>
+                <td><strong>Synchronisation en direct (SSE)</strong></td>
+                <td>Oui (<code>Sync Auto</code> + aperçu local &amp; Wi-Fi)</td>
+                <td>Oui (événements SDK natifs + SSE sans redémarrage)</td>
+              </tr>
+              <tr>
+                <td><strong>Cloudflare Pages 24h/24 &amp; Export ZIP</strong></td>
+                <td>Oui (sans limite de stockage, GZIP &lt; 22 Mo)</td>
+                <td>Oui (sans limite de stockage, GZIP &lt; 22 Mo)</td>
+              </tr>
+              <tr>
+                <td><strong>GeoServer &amp; GeoNode (API v2)</strong></td>
+                <td>Non destructif, SLD 1.1, PostGIS / GeoPackage</td>
+                <td>Non destructif, SLD 1.1, GeoPackage / GeoTIFF</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
 
         <div class="figure">
           <img src="screenshots/qgis_workspace.png" alt="Interface de QGIS avec GeoSync Studio ouvert sur un projet" />
-          <div class="figcaption">Figure 1 — Environnement QGIS avec le panneau GeoSync Studio ancré à droite.</div>
+          <div class="figcaption">Figure 1 &mdash; Environnement QGIS avec le panneau GeoSync Studio ancré à droite.</div>
         </div>
 
         <h2>Sommaire</h2>
         <ul class="toc-list">
-          <li><a href="#installation">Installation dans QGIS</a></li>
-          <li><a href="#demarrage-rapide">Tutoriel de démarrage rapide</a></li>
+          <li><a href="#mise-en-page-atlas">Mise en page Atlas PNG (300 DPI)</a></li>
+          <li><a href="#installation-qgis">Installation dans QGIS</a></li>
+          <li><a href="#installation-arcgis">Installation dans ArcGIS Pro</a></li>
+          <li><a href="#arcgis-addin">ArcGIS Pro : panneau en 4 étapes</a>
+            <ul>
+              <li><a href="#arcgis-rasters">Couches Vecteur &amp; Raster (CIM v3)</a></li>
+              <li><a href="#arcgis-livesync">Synchro auto en direct (SSE)</a></li>
+              <li><a href="#arcgis-pyt">Outils de géotraitement (.pyt)</a></li>
+            </ul>
+          </li>
+          <li><a href="#demarrage-rapide">Tutoriel rapide QGIS</a></li>
           <li><a href="#etape-connexion">1. Connexion GeoServer et PostGIS</a></li>
           <li><a href="#etape-couches">2. Couches et santé du projet</a></li>
           <li><a href="#etape-publication">3. Publication, Live Sync et GeoNode</a>
             <ul>
-              <li><a href="#geoserver-rendu">Aperçu WMS GeoServer publié</a></li>
+              <li><a href="#geoserver-rendu">Aperçu WMS GeoServer</a></li>
               <li><a href="#geonode-connecteur">Connecteur GeoNode (API v2)</a></li>
             </ul>
           </li>
-          <li><a href="#etape-webgis">4. Carte WebGIS et partage</a>
+          <li><a href="#etape-webgis">4. Carte WebGIS, MapLibre &amp; Leaflet</a>
             <ul>
-              <li><a href="#cloudflare-token">Configuration du Token API Cloudflare</a></li>
-              <li><a href="#visionneuse-maplibre">Visionneuse MapLibre GL JS</a></li>
+              <li><a href="#webgis-ui-ux">Thèmes UI/UX &amp; Ergonomie</a></li>
+              <li><a href="#cloudflare-token">Token API Cloudflare</a></li>
+              <li><a href="#visionneuse-maplibre">Visionneuse interactive</a></li>
             </ul>
           </li>
           <li><a href="#profils-equipe">Profils d'équipe (.geosync.json)</a></li>
           <li><a href="#depannage">Dépannage</a></li>
-          <li><a href="#architecture">Architecture et tests</a></li>
+          <li><a href="#architecture">Architecture &amp; Tests</a></li>
         </ul>
       </section>
 
-      <section class="doc-section" id="installation">
-        <h2>Installation dans QGIS</h2>
+      <section class="doc-section" id="mise-en-page-atlas">
+        <h2>Mise en page cartographique Atlas PNG (300 DPI)</h2>
+        <p>
+          Depuis n'importe quelle carte WebGIS générée par <strong>QGIS</strong> ou <strong>ArcGIS Pro</strong> (en aperçu local Wi-Fi,
+          en ligne sur Cloudflare Pages ou ouverte depuis l'archive ZIP hors-ligne <code>file://</code>), GeoSync Studio produit
+          en un clic une <strong>planche cartographique complète au format A4 paysage 300 DPI (<code>2480 &times; 1754</code> px)</strong>,
+          sans ouvrir le composeur de mise en page ni ajuster manuellement les marges.
+        </p>
+
+        <div class="figure atlas-figure">
+          <img src="screenshots/atlas_mise_en_page_senegal.jpg" alt="Planche cartographique Atlas PNG 300 DPI — Cartographie web du Sénégal" />
+          <div class="figcaption">Figure 2 &mdash; Planche Atlas PNG 300 DPI («&nbsp;Cartographie web du senegal&nbsp;») générée par GeoSync Studio : réseau routier 9 classes, limites régionales, légende isolée à droite, 4&times;4 coordonnées agrandies, rose des vents, barre d'échelle métrique, projection <code>EPSG:4326</code> et auteur.</div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Élément de la planche</th>
+                <th>Spécification (<code>2480 &times; 1754</code> px)</th>
+                <th>Comportement</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Cadrage cartographique</strong></td>
+                <td>Zone carte <code>1480 &times; 1392</code> px</td>
+                <td>Recadrage automatique <em>Zoom to Layer</em> sur les couches visibles (marge de 3&nbsp;%).</td>
+              </tr>
+              <tr>
+                <td><strong>Titre principal</strong></td>
+                <td>Police serif <code>Times New Roman</code>, <strong>68 px gras</strong></td>
+                <td>Centré dans le bandeau supérieur souligné (réduction auto uniquement si le titre est très long).</td>
+              </tr>
+              <tr>
+                <td><strong>Coordonnées géographiques</strong></td>
+                <td><strong>4 graduations en X et 4 en Y</strong>, <strong>44 px gras</strong></td>
+                <td>Affichées sur les 4 bords avec gouttière dédiée de 48 px avant la colonne de légende (aucun chevauchement).</td>
+              </tr>
+              <tr>
+                <td><strong>Rose des vents (Nord)</strong></td>
+                <td><code>N</code> en <strong>42 px</strong>, <code>S / O / E</code> en <strong>28 px</strong></td>
+                <td>Centrée dans le compartiment supérieur de la colonne droite.</td>
+              </tr>
+              <tr>
+                <td><strong>Légende dédiée à droite</strong></td>
+                <td>En-tête <strong>56 px</strong>, couches <strong>46 px gras</strong>, items <strong>40 px</strong></td>
+                <td>Isolée de la carte principale (aucun masquage), pastilles <code>78 &times; 42</code> px, indentation par couche et barre dégradée raster (<code>550</code> px, bornes <strong>30 px+ gras</strong>).</td>
+              </tr>
+              <tr>
+                <td><strong>Barre d'échelle graphique</strong></td>
+                <td>Unités &amp; graduations <strong>38 px gras</strong>, barre <code>26</code> px</td>
+                <td>Alternance noir/blanc métrique (<code>m</code> / <code>Km</code>) avec anti-collision automatique si un segment est étroit.</td>
+              </tr>
+              <tr>
+                <td><strong>Projection &amp; Auteur</strong></td>
+                <td>Projection <strong>40 px gras</strong>, Auteur <strong>46 px gras</strong></td>
+                <td>Affiche le SCR d'origine du projet (ex. <code>EPSG:32628</code>) et le nom de l'auteur sans année imposée.</td>
+              </tr>
+              <tr>
+                <td><strong>Fond de carte &amp; Capture brute</strong></td>
+                <td>Fond actif ou <code>Aucun fond</code></td>
+                <td>Respecte exactement le choix du fond de carte (aucun fond ajouté si désactivé). Option <em>Capture carte brute</em> disponible également.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Exporter une mise en page en 3 clics</h3>
+        <ol>
+          <li>Dans votre carte WebGIS (MapLibre GL JS ou Leaflet Canvas), sélectionnez le fond de carte souhaité (ou <strong>Aucun fond</strong>) et laissez visibles uniquement les couches à imprimer.</li>
+          <li>Cliquez sur l'icône <strong>appareil photo</strong> dans la barre d'outils supérieure.</li>
+          <li>Choisissez <strong>Mise en page PNG</strong> (planche Atlas 300 DPI complète) ou <strong>Capture carte brute</strong> (image directe de la vue). Le fichier PNG est généré côté navigateur et téléchargé immédiatement.</li>
+        </ol>
+
+        <div class="admonition note">
+          <p class="admonition-title">Parité QGIS, ArcGIS Pro, MapLibre et Leaflet</p>
+          <div class="admonition-body">
+            <p>
+              Le générateur <code>webgis_layout_export.py</code> est partagé à l'identique entre <strong>QGIS</strong>, <strong>ArcGIS Pro</strong>,
+              <strong>MapLibre GL JS</strong> et <strong>Leaflet Canvas</strong>. Les étiquettes vectorielles (avec halo anti-collision),
+              les motifs/hachures, les polygones creux et les couches rasters (classes uniques, classées ou dégradés continus) sont tous pris en charge.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="doc-section" id="installation-qgis">
+        <h2>Installation dans QGIS (3.28 &ndash; 4.x)</h2>
         <p>
           <strong>GeoSync Studio v1.0.4</strong> est officiellement publié dans le
           <a href="https://plugins.qgis.org/plugins/geosync_studio/" target="_blank" rel="noopener noreferrer">dépôt des extensions QGIS</a>
-          (QGIS 3.28 à 4.x, Qt5 et Qt6). Les modules Python requis sont empaquetés : l'installation se fait directement par recherche dans QGIS,
-          sans copier de lien externe ni télécharger de fichier ZIP.
+          (compatible QGIS 3.28 à 4.x, Qt5 et Qt6). Les dépendances Python sont empaquetées : aucun dépôt externe ni ZIP à télécharger.
         </p>
 
         <ol>
@@ -134,29 +310,174 @@
 
         <div class="figure cf-shot">
           <img src="screenshots/install_step1_menu.png" alt="Menu QGIS Extensions puis Installer/Gérer les extensions" />
-          <div class="figcaption">Étape 1 — Ouvrir le gestionnaire depuis <code>Extensions &rarr; Installer/Gérer les extensions</code>.</div>
+          <div class="figcaption">Étape 1 &mdash; Ouvrir le gestionnaire depuis <code>Extensions &rarr; Installer/Gérer les extensions</code>.</div>
         </div>
 
         <div class="figure cf-shot">
           <img src="screenshots/install_step2_search_install.png" alt="Recherche de GeoSync Studio dans l'onglet Toutes et installation directe" />
-          <div class="figcaption">Étape 2 — Ouvrir l'onglet <code>Toutes</code> (1), rechercher <code>geosync</code> (2), sélectionner <code>GeoSync Studio</code> (3) et cliquer sur <code>Installer l'extension</code> (4).</div>
+          <div class="figcaption">Étape 2 &mdash; Ouvrir l'onglet <code>Toutes</code> (1), rechercher <code>geosync</code> (2), sélectionner <code>GeoSync Studio</code> (3) et cliquer sur <code>Installer l'extension</code> (4).</div>
+        </div>
+      </section>
+
+      <section class="doc-section" id="installation-arcgis">
+        <h2>Installation dans ArcGIS Pro (3.x)</h2>
+        <p>
+          Deux modes d'installation sont fournis dans les <a href="https://github.com/thiamgeo/geosync-studio/releases/latest" target="_blank" rel="noopener noreferrer">Releases GitHub</a>
+          (ou générés localement depuis le dépôt). Ils s'appuient sur le même moteur <code>geosync_core</code> que la version QGIS.
+        </p>
+
+        <h3>Option 1 (recommandée) : Extension native <code>.esriAddinX</code></h3>
+        <ol>
+          <li>Ouvrez les <a href="https://github.com/thiamgeo/geosync-studio/releases/latest" target="_blank" rel="noopener noreferrer">Releases GitHub</a> et téléchargez <code>GeoSyncStudio_ArcGISPro.esriAddinX</code> (repère <strong>1</strong> ci-dessous).</li>
+          <li>Fermez <strong>ArcGIS Pro</strong> s'il est ouvert, double-cliquez sur <code>GeoSyncStudio_ArcGISPro.esriAddinX</code> puis cliquez sur <strong>Install Add-In</strong>.</li>
+          <li>Rouvrez ArcGIS Pro : un nouvel onglet <strong>GeoSync Studio</strong> apparaît dans le ruban. Cliquez sur <strong>Ouvrir GeoSync Studio</strong> pour afficher le panneau ancrable en 4 étapes.</li>
+        </ol>
+
+        <div class="figure cf-shot">
+          <img src="screenshots/arcgis_install_step1_release.png" alt="GitHub Releases v1.0.4 : télécharger GeoSyncStudio_ArcGISPro.esriAddinX ou geosync_studio_arcgis_pro.zip" />
+          <div class="figcaption">Étape 1 &mdash; Depuis <code>Assets</code> sur GitHub Releases, télécharger <code>GeoSyncStudio_ArcGISPro.esriAddinX</code> (<strong>1</strong>, recommandé) ou <code>geosync_studio_arcgis_pro.zip</code> (<strong>2</strong>, boîte à outils <code>.pyt</code>).</div>
+        </div>
+
+        <div class="figure cf-shot">
+          <img src="screenshots/arcgis_install_step2_installer.png" alt="Fenêtre Esri ArcGIS Add-In Installation Utility : cliquer sur Install Add-In" />
+          <div class="figcaption">Étape 2 &mdash; Double-cliquer sur <code>GeoSyncStudio_ArcGISPro.esriAddinX</code> puis cliquer sur <code>Install Add-In</code> (<strong>1</strong>).</div>
+        </div>
+
+        <div class="figure">
+          <img src="screenshots/arcgis_install_step3_ribbon.png" alt="ArcGIS Pro avec l'onglet GeoSync Studio dans le ruban et le panneau ancrable ouvert à droite" />
+          <div class="figcaption">Étape 3 &mdash; Relancer ArcGIS Pro : ouvrir l'onglet <code>GeoSync Studio</code> dans le ruban (<strong>1</strong>) pour afficher le panneau ancrable en 4 étapes à droite (<strong>2</strong>).</div>
+        </div>
+
+        <h3>Option 2 : Boîte à outils Python autonome (<code>.pyt</code>)</h3>
+        <ol>
+          <li>Téléchargez <code>geosync_studio_arcgis_pro.zip</code> (repère <strong>2</strong> sur la capture Étape 1) et décompressez-le dans un dossier fixe (sans supprimer le dossier <code>geosync_core</code> voisin).</li>
+          <li>Dans ArcGIS Pro, ouvrez le volet <strong>Catalogue</strong>, faites un clic droit sur <strong>Boîtes à outils (Toolboxes) &rarr; Ajouter une boîte à outils</strong> et sélectionnez <code>GeoSyncStudio.pyt</code>.</li>
+          <li>Les 5 outils apparaissent directement dans la boîte à outils <strong>GeoSync Studio</strong> et peuvent aussi être appelés depuis un script Python (<code>arcpy.ImportToolbox</code>).</li>
+        </ol>
+      </section>
+
+      <section class="doc-section" id="arcgis-addin">
+        <h2>ArcGIS Pro : panneau ancrable en 4 étapes</h2>
+        <p>
+          Le panneau <strong>GeoSync Studio</strong> reproduit le même parcours guidé en 4 onglets que dans QGIS, directement dans l'interface native d'ArcGIS Pro :
+        </p>
+        <ol>
+          <li><strong>1. Connexion :</strong> configuration facultative de <strong>GeoServer</strong> (URL, utilisateur, mot de passe, workspace) et de <strong>GeoNode (API v2)</strong> avec test de connectivité HTTP intégré.</li>
+          <li><strong>2. Couches :</strong> liste complète des couches <strong>vecteurs et rasters</strong> de la carte active (hors fonds de carte), badges de géométrie (<code>Point</code>, <code>Ligne</code>, <code>Polygone</code>, <code>Raster</code>), boutons <em>Tout cocher</em> / <em>Visibles uniquement</em> / <em>Tout décocher</em> et résolution automatique des groupes de couches (<code>Groupe\Sous-groupe\Couche</code>).</li>
+          <li><strong>3. Publier :</strong> publication non destructive vers <strong>GeoServer</strong> (GeoPackage / GeoTIFF + SLD 1.1 + Layer Group) ou vers <strong>GeoNode (API v2)</strong>.</li>
+          <li><strong>4. WebGIS :</strong> choix du titre, du moteur (<strong>MapLibre GL JS</strong> ou <strong>Leaflet Canvas</strong>), du fond de carte, du thème visuel, de la couleur d'accent, de l'auteur et de la description ; lancement de l'<strong>aperçu local &amp; Wi-Fi</strong> (avec synchronisation automatique), <strong>export ZIP hors-ligne</strong> ou déploiement <strong>Cloudflare Pages 24h/24</strong>.</li>
+        </ol>
+
+        <h3 id="arcgis-rasters">Prise en charge complète Vecteur &amp; Raster (CIM v3)</h3>
+        <p>
+          L'adaptateur <code>arcgis_pro/arcgis_adapter.py</code> lit directement la définition CIM v3 (avec secours v2) de chaque couche ArcGIS Pro
+          afin de préserver le rendu cartographique dans le WebGIS et dans la planche Atlas PNG :
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Type</th>
+                <th>Moteurs / Coloriseurs CIM pris en charge</th>
+                <th>Détails de conversion</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Vecteur</strong></td>
+                <td><code>CIMSimpleRenderer</code>, <code>CIMUniqueValueRenderer</code>, <code>CIMClassBreaksRenderer</code></td>
+                <td>Export GeoJSON WGS 84, couleurs RGB/Gray/HSV/CMYK/LAB, polygones creux, tirets, hachures, marqueurs, étiquettes &amp; halos, <code>renderer.label</code> personnalisé.</td>
+              </tr>
+              <tr>
+                <td><strong>Raster discret</strong></td>
+                <td><code>CIMRasterUniqueValueColorizer</code>, <code>CIMRasterClassifyColorizer</code>, <code>CIMRasterColorMapColorizer</code></td>
+                <td>Reprojection <code>EPSG:3857</code> en <code>NEAREST</code>, pixels NoData transparents (<code>alpha = 0</code>), export PNG + inline <code>data/&lt;couche&gt;.png.js</code> pour <code>file://</code>, légende par classes colorées exactes.</td>
+              </tr>
+              <tr>
+                <td><strong>Raster continu</strong></td>
+                <td><code>CIMRasterStretchColorizer</code></td>
+                <td>Reprojection <code>EPSG:3857</code> en <code>BILINEAR</code>, rampes <code>CIMMultipartColorRamp</code>, <code>CIMPolarContinuousColorRamp</code> et <code>CIMLinearContinuousColorRamp</code> (LAB &amp; HSV achromatique). Conserve le contraste <em>Percent Clip</em> / <em>Custom</em> / <em>StdDev</em> et affiche les <strong>étiquettes exactes de la Table des matières</strong> (<code>stretchClasses</code> / <code>stretchStats</code>).</td>
+              </tr>
+              <tr>
+                <td><strong>Raster multi-bandes</strong></td>
+                <td><code>CIMRasterRGBColorizer</code></td>
+                <td>Combinaison des bandes R/V/B configurées avec transparence NoData et étirement adaptatif.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="figure atlas-figure">
+          <img src="screenshots/atlas_mise_en_page_300dpi.png" alt="Exemple mixte Vecteur et Raster généré depuis ArcGIS Pro : Zones à risque d'incendie — Thiès" />
+          <div class="figcaption">Exemple mixte Vecteur + Raster depuis ArcGIS Pro &mdash; Planche Atlas PNG 300 DPI («&nbsp;Zones à risque d'incendie &mdash; Thiès&nbsp;», <code>EPSG:32628</code>) générée avec <code>Citernes</code> (10 points gradués), <code>Lim_Dept_Thies1</code> (contour départemental), <code>zi_Citernes</code> (8 classes uniques raster) et <code>Zone_a_risk</code> (raster).</div>
+        </div>
+
+        <h3 id="arcgis-livesync">Synchronisation automatique en direct (ArcGIS Pro &rarr; WebGIS)</h3>
+        <p>
+          Dans l'étape <strong>4. WebGIS</strong>, la case <strong>Synchronisation automatique en direct (modifications ArcGIS Pro &rarr; WebGIS)</strong>
+          est activée par défaut. Lorsque l'aperçu local &amp; Wi-Fi est en cours :
+        </p>
+        <ul>
+          <li>Le panneau écoute les événements natifs du SDK ArcGIS Pro (<code>MapMemberPropertiesChangedEvent</code>, <code>LayersMovedEvent</code>, <code>LayersAddedEvent</code>, <code>LayersRemovedEvent</code>, <code>ActiveMapViewChangedEvent</code>) ainsi que vos changements de couches cochées et de paramètres WebGIS.</li>
+          <li>Après une courte temporisation (1,2 s) évitant les rafraîchissements en rafale, le site est reconstruit <strong>sans couper ni redémarrer le serveur HTTP</strong>.</li>
+          <li>Un événement SSE (<code>/events</code>) notifie instantanément tous les onglets ouverts sur votre PC et en Wi-Fi, qui affichent <em>Synchronisation de la carte (v...)</em> et se rechargent automatiquement sans ouvrir de nouvel onglet.</li>
+        </ul>
+
+        <h3 id="arcgis-pyt">Référence des 5 outils de géotraitement (<code>GeoSyncStudio.pyt</code>)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Outil</th>
+                <th>Rôle</th>
+                <th>Entrées principales</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>ExportWebGISZip</code></td>
+                <td>Exporte les couches cochées (vecteurs &amp; rasters) dans un ZIP WebGIS hors-ligne.</td>
+                <td><code>layers</code> (<code>GPLayer</code> / <code>GPString</code>), titre, moteur, fond, thème, accent, auteur, description, ZIP de sortie.</td>
+              </tr>
+              <tr>
+                <td><code>DeployCloudflareWebGIS</code></td>
+                <td>Déploie directement la carte 24h/24 sur Cloudflare Pages sans serveur.</td>
+                <td>Paramètres WebGIS + nom du projet Cloudflare, Token API, Account ID (auto-détectable).</td>
+              </tr>
+              <tr>
+                <td><code>LocalWifiPreview</code></td>
+                <td>Démarre, actualise en direct (SSE) ou arrête le serveur local &amp; Wi-Fi avec QR Code SVG.</td>
+                <td>Action (Démarrer/Actualiser ou Arrêter), paramètres WebGIS, port HTTP (défaut <code>8765</code>).</td>
+              </tr>
+              <tr>
+                <td><code>PublishToGeoServer</code></td>
+                <td>Publication non destructive GeoPackage / GeoTIFF + SLD 1.1 + Layer Group.</td>
+                <td><code>layers</code>, URL GeoServer, identifiants, workspace, option Layer Group.</td>
+              </tr>
+              <tr>
+                <td><code>PublishToGeoNode</code></td>
+                <td>Envoi vers GeoNode API v2 avec SLD 1.1 et résumé de métadonnées.</td>
+                <td><code>layers</code>, URL GeoNode, identifiants ou Bearer Token, résumé.</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </section>
 
       <section class="doc-section" id="demarrage-rapide">
-        <h2>Tutoriel de démarrage rapide</h2>
+        <h2>Tutoriel de démarrage rapide (QGIS)</h2>
         <ol>
           <li>Ouvrez votre projet QGIS contenant vos couches vectorielles ou rasters.</li>
           <li>Ouvrez le panneau via <strong>Internet &rarr; GeoSync Studio &rarr; GeoSync Studio</strong> ou son icône dans la barre d'outils.</li>
-          <li>À l'étape <strong>1. Connexion</strong>, renseignez votre serveur GeoServer (facultatif si vous publiez uniquement en WebGIS Cloudflare ou aperçu local QGIS).</li>
+          <li>À l'étape <strong>1. Connexion</strong>, renseignez votre serveur GeoServer (facultatif si vous publiez uniquement en WebGIS Cloudflare, ZIP hors-ligne ou aperçu local).</li>
           <li>À l'étape <strong>2. Couches</strong>, cochez les couches à diffuser et cliquez sur <strong>Vérifier</strong> pour contrôler la configuration du projet.</li>
           <li>À l'étape <strong>3. Publier</strong>, cliquez sur <strong>Publier sur GeoServer</strong>, puis activez <strong>Sync Auto</strong> si vous souhaitez pousser les modifications SLD en direct.</li>
-          <li>À l'étape <strong>4. WebGIS</strong>, choisissez entre <strong>Publier en ligne (24h/24)</strong> via Cloudflare Pages ou <strong>Aperçu local (Wi-Fi)</strong> avec QR Code.</li>
+          <li>À l'étape <strong>4. WebGIS</strong>, choisissez entre <strong>Publier en ligne (24h/24)</strong> via Cloudflare Pages, <strong>Exporter ZIP</strong> ou <strong>Aperçu local (Wi-Fi)</strong> avec QR Code.</li>
         </ol>
       </section>
 
       <section class="doc-section" id="etape-connexion">
-        <h2>1. Connexion GeoServer &amp; PostGIS</h2>
+        <h2>1. Connexion GeoServer &amp; PostGIS (QGIS)</h2>
         <p>
           L'étape 1 regroupe les paramètres de connexion au serveur GeoServer et le mode d'envoi des données :
         </p>
@@ -167,12 +488,12 @@
         </ul>
         <div class="figure dock-shot">
           <img src="screenshots/step1_connexion.png" alt="Étape 1 : Connexion GeoServer et PostGIS direct" />
-          <div class="figcaption">Figure 2 — Étape 1 avec détection d'une base PostGIS active dans QGIS.</div>
+          <div class="figcaption">Figure 3 &mdash; Étape 1 dans QGIS avec détection d'une base PostGIS active.</div>
         </div>
       </section>
 
       <section class="doc-section" id="etape-couches">
-        <h2>2. Couches &amp; Santé du projet</h2>
+        <h2>2. Couches &amp; Santé du projet (QGIS)</h2>
         <p>
           Ce panneau liste les couches du projet QGIS avec leur type géométrique (point, ligne, polygone, raster), leur source et leur système de coordonnées (SCR).
         </p>
@@ -183,12 +504,12 @@
         </ul>
         <div class="figure dock-shot">
           <img src="screenshots/step2_couches.png" alt="Étape 2 : Sélection des couches et santé du projet" />
-          <div class="figcaption">Figure 3 — Étape 2 affichant les couches PostGIS et fichiers locaux du projet.</div>
+          <div class="figcaption">Figure 4 &mdash; Étape 2 affichant les couches PostGIS et fichiers locaux du projet.</div>
         </div>
       </section>
 
       <section class="doc-section" id="etape-publication">
-        <h2>3. Publication, Live Sync &amp; GeoNode</h2>
+        <h2>3. Publication, Live Sync &amp; GeoNode (QGIS)</h2>
         <p>
           L'étape 3 gère l'envoi des données et de la symbologie vers GeoServer et GeoNode :
         </p>
@@ -200,7 +521,7 @@
         </ul>
         <div class="figure dock-shot">
           <img src="screenshots/step3_publication.png" alt="Étape 3 : Publication GeoServer, Sync Auto et GeoNode" />
-          <div class="figcaption">Figure 4 — Étape 3 regroupant publication, actualisation différentielle, historique SLD et GeoNode.</div>
+          <div class="figcaption">Figure 5 &mdash; Étape 3 regroupant publication, actualisation différentielle, historique SLD et GeoNode.</div>
         </div>
 
         <h3 id="geoserver-rendu">Aperçu WMS GeoServer publié</h3>
@@ -209,13 +530,14 @@
         </p>
         <div class="figure">
           <img src="screenshots/geoserver_preview.png" alt="Rendu WMS OpenLayers dans GeoServer" />
-          <div class="figcaption">Figure 5 — Rendu dans GeoServer OpenLayers d'un groupe de couches publié par GeoSync Studio.</div>
+          <div class="figcaption">Figure 6 &mdash; Rendu dans GeoServer OpenLayers d'un groupe de couches publié par GeoSync Studio.</div>
         </div>
 
         <h3 id="geonode-connecteur">Connecteur GeoNode (API v2)</h3>
         <p>
-          Cette section optionnelle permet de publier directement vos couches et styles SLD vers un portail
-          <strong>GeoNode 3.3+ ou 4.x</strong> exposant l'API REST v2 (<code>/api/v2/datasets/</code> et <code>/api/v2/uploads/upload/</code>).
+          Cette section optionnelle (disponible dans <strong>QGIS</strong> et dans <strong>ArcGIS Pro</strong>) permet de publier directement
+          vos couches et styles SLD vers un portail <strong>GeoNode 3.3+ ou 4.x</strong> exposant l'API REST v2
+          (<code>/api/v2/datasets/</code> et <code>/api/v2/uploads/upload/</code>).
           Elle n'est pas nécessaire si vous publiez uniquement vers GeoServer ou vers le WebGIS Cloudflare / Wi-Fi.
         </p>
 
@@ -260,13 +582,13 @@
 
         <ol>
           <li>Cochez les couches à publier à l'étape <strong>2. Couches</strong>.</li>
-          <li>Dans <strong>3. Publier &rarr; Connecteur GeoNode (API v2)</strong>, cliquez sur <strong>Afficher</strong> puis renseignez l'<strong>URL GeoNode</strong> et vos identifiants (ou votre Bearer Token).</li>
-          <li>Cliquez sur <strong>Tester GeoNode</strong> : le plugin interroge <code>GET &lt;URL&gt;/api/v2/datasets/?page_size=1</code> et affiche le nombre de jeux de données disponibles si l'accès est accepté.</li>
-          <li>Cliquez sur <strong>Publier vers GeoNode</strong> : chaque couche vectorielle est exportée en GeoPackage (<code>.gpkg</code>) avec son style SLD (ou envoyée en GeoTIFF pour un raster) vers <code>POST &lt;URL&gt;/api/v2/uploads/upload/</code>, puis GeoNode crée la fiche de métadonnées et publie la couche dans son GeoServer intégré.</li>
+          <li>Dans <strong>3. Publier &rarr; Connecteur GeoNode (API v2)</strong>, renseignez l'<strong>URL GeoNode</strong> et vos identifiants (ou votre Bearer Token).</li>
+          <li>Cliquez sur <strong>Tester GeoNode</strong> : le plugin interroge <code>GET &lt;URL&gt;/api/v2/datasets/?page_size=1</code> et confirme l'accès API v2.</li>
+          <li>Cliquez sur <strong>Publier vers GeoNode</strong> : chaque couche vectorielle est exportée en GeoPackage (<code>.gpkg</code>) avec son style SLD (ou envoyée en GeoTIFF pour un raster) vers <code>POST &lt;URL&gt;/api/v2/uploads/upload/</code>.</li>
         </ol>
 
         <div class="admonition note">
-          <p class="admonition-title">Note — GeoServer seul vs portail GeoNode</p>
+          <p class="admonition-title">Note &mdash; GeoServer seul vs portail GeoNode</p>
           <div class="admonition-body">
             <p>
               Ne saisissez pas l'URL d'un serveur GeoServer classique dans ce bloc : utilisez le bouton principal <strong>Publier sur GeoServer</strong> juste au-dessus.
@@ -277,15 +599,21 @@
       </section>
 
       <section class="doc-section" id="etape-webgis">
-        <h2>4. Carte WebGIS &amp; Partage</h2>
+        <h2>4. Carte WebGIS, MapLibre GL JS &amp; Leaflet Canvas</h2>
         <p>
-          L'étape 4 génère une application web cartographique <strong>MapLibre GL JS</strong> reproduisant la symbologie QGIS (motifs de remplissage natifs, marqueurs HiDPI, styles catégorisés/gradués/par règles et thèmes de carte QGIS), selon deux modes de diffusion :
+          Que vous partiez de <strong>QGIS</strong> ou d'<strong>ArcGIS Pro</strong>, GeoSync Studio génère une application web cartographique autonome
+          (<strong>aucun GeoServer requis</strong>, <strong>aucune limite de stockage</strong> liée à un compte QGIS Cloud ou ArcGIS Online) avec le choix entre deux moteurs :
         </p>
+        <ul>
+          <li><strong>MapLibre GL JS (WebGL, 3D) :</strong> rendu GPU fluide sur les grands jeux de données, inclinaison 3D, recherche attributaire, mesures, table attributaire et export Atlas PNG 300 DPI.</li>
+          <li><strong>Leaflet Canvas (léger) :</strong> rendu Canvas compatible avec les postes modestes, étiquettes sans chevauchement, couches raster <code>L.imageOverlay</code>, recherche, mesures et export Atlas PNG 300 DPI identique.</li>
+        </ul>
+
         <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>Mode</th>
+              <th>Mode de diffusion</th>
               <th>Usage principal</th>
               <th>Fonctionnement</th>
             </tr>
@@ -294,20 +622,35 @@
             <tr>
               <td><strong>Publier en ligne (24h/24)</strong></td>
               <td>Diffusion publique permanente via Cloudflare Pages (même PC éteint)</td>
-              <td>Aucun GeoServer requis, hébergement HTTPS gratuit, compression GZIP et découpage sous 22 Mo pour les couches dépassant la limite de 25 Mo, redéploiement auto sur modification QGIS et export hors-ligne <code>.zip</code>.</td>
+              <td>Hébergement HTTPS gratuit avec URL personnalisable (<code>.pages.dev</code>), compression GZIP et découpage automatique sous 22 Mo pour respecter la limite Cloudflare de 25 Mo par fichier.</td>
             </tr>
             <tr>
-              <td><strong>Aperçu local (Wi-Fi)</strong></td>
-              <td>Partage sur ce PC et sur les appareils du même réseau Wi-Fi</td>
-              <td>Serveur HTTP multi-appareils avec rendu <strong>QGIS natif</strong> par défaut (fidélité exacte sans GeoServer) ou flux GeoServer WMS en secours, mise à jour SSE (<code>/events</code>), QR Code SVG et tunnel HTTPS optionnel (<code>cloudflared</code>).</td>
+              <td><strong>Exporter archive ZIP hors-ligne</strong></td>
+              <td>Livraison client, archivage ou consultation sans Internet</td>
+              <td>Empaquette HTML/CSS/JS, GeoJSON et PNG embarqués (<code>.js</code>) pour fonctionner directement en double-cliquant sur <code>index.html</code> (<code>file://</code>).</td>
+            </tr>
+            <tr>
+              <td><strong>Aperçu local &amp; Wi-Fi</strong></td>
+              <td>Partage instantané sur ce PC et sur les téléphones/PC du même réseau Wi-Fi</td>
+              <td>Serveur HTTP local avec mise à jour SSE temps réel (<code>/events</code>), QR Code SVG et tunnel HTTPS optionnel (<code>cloudflared</code> sous QGIS).</td>
             </tr>
           </tbody>
         </table>
         </div>
+
         <div class="figure dock-shot">
           <img src="screenshots/step4_webgis.png" alt="Étape 4 : Déploiement Cloudflare 24h/24 et Aperçu Wi-Fi" />
-          <div class="figcaption">Figure 6 — Étape 4 pour configurer titre, fond de carte, déploiement Cloudflare Pages et aperçu Wi-Fi.</div>
+          <div class="figcaption">Figure 7 &mdash; Étape 4 dans QGIS pour configurer titre, moteur, fond de carte, déploiement Cloudflare Pages, ZIP et aperçu Wi-Fi.</div>
         </div>
+
+        <h3 id="webgis-ui-ux">Personnalisation UI/UX &amp; Ergonomie</h3>
+        <ul>
+          <li><strong>4 thèmes visuels :</strong> <em>Clair moderne</em>, <em>Flottant (plein écran)</em>, <em>Sombre Studio</em> et <em>Institutionnel</em>, associés à <strong>6 couleurs d'accent</strong> (Bleu Océan, Émeraude, Indigo, Ardoise, Ambre, Corail).</li>
+          <li><strong>7 fonds de carte sans clé API :</strong> OSM Standard, Plan Rues (Esri), Clair (Esri), Sombre (Esri), Topographique (Esri), Satellite (Esri) et <em>Aucun fond</em>.</li>
+          <li><strong>Panneaux redimensionnables à la souris :</strong> poignée verticale sur la barre latérale des couches/légendes et poignée horizontale sur la table attributaire (double-clic pour réinitialiser la taille).</li>
+          <li><strong>Bouton Info (<code>i</code>) :</strong> affiche la description, l'auteur, la projection et le nombre de couches du projet à côté du titre.</li>
+          <li><strong>Responsive mobile &amp; tablette :</strong> barre de recherche repliable, tiroir de couches mobile et tableau attributaire défilable sans débordement horizontal.</li>
+        </ul>
 
         <h3 id="cloudflare-token">Configuration du Token API Cloudflare</h3>
         <p>
@@ -318,13 +661,13 @@
         <ul class="token-checklist">
           <li class="check-item"><label><input type="checkbox" /><span>1. Créer ou ouvrir votre compte gratuit sur <a href="https://dash.cloudflare.com/sign-up" target="_blank" rel="noopener noreferrer">dash.cloudflare.com</a>.</span></label></li>
           <li class="check-item"><label><input type="checkbox" /><span>2. Ouvrir <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noopener noreferrer">dash.cloudflare.com/profile/api-tokens</a> puis cliquer sur <strong>+ Create token</strong>.</span></label></li>
-          <li class="check-item"><label><input type="checkbox" /><span>3. Saisir un nom dans <strong>Token name</strong> (ex. <code>GeoSync Studio QGIS</code>), puis sous <strong>Policies</strong>, cliquer sur <strong>Start from scratch</strong> (<code>Custom</code>) &rarr; <strong>Start with an Account policy</strong>.</span></label></li>
+          <li class="check-item"><label><input type="checkbox" /><span>3. Saisir un nom dans <strong>Token name</strong> (ex. <code>GeoSync Studio</code>), puis sous <strong>Policies</strong>, cliquer sur <strong>Start from scratch</strong> (<code>Custom</code>) &rarr; <strong>Start with an Account policy</strong>.</span></label></li>
           <li class="check-item"><label><input type="checkbox" /><span>4. Dans <strong>Edit Account policy</strong>, laisser <code>Include</code> &rarr; <code>All accounts</code> (ou sélectionner votre compte).</span></label></li>
           <li class="check-item"><label><input type="checkbox" /><span>5. Dans la barre de recherche <strong>Permissions</strong>, taper <code>Cloudflare Pages</code>, puis sous <strong>Developer Platform</strong>, cocher <strong>Edit</strong> sur la ligne <strong>Cloudflare Pages</strong>.</span></label></li>
           <li class="check-item"><label><input type="checkbox" /><span>6. Effacer la recherche, taper <code>Account Settings</code>, puis sous <strong>Account &amp; Billing</strong>, cocher <strong>Read</strong> sur la ligne <strong>Account Settings</strong>.</span></label></li>
           <li class="check-item"><label><input type="checkbox" /><span>7. Laisser toutes les autres permissions décochées (DNS, Zone, Workers, Billing, R2, etc.).</span></label></li>
           <li class="check-item"><label><input type="checkbox" /><span>8. Descendre en bas de page, cliquer sur <strong>Continue to summary</strong>, vérifier les deux lignes affichées puis cliquer sur <strong>Create Token</strong> et copier la clé.</span></label></li>
-          <li class="check-item"><label><input type="checkbox" /><span>9. Coller la clé dans QGIS (<strong>Étape 4 &rarr; Token API Cloudflare</strong>) puis cliquer sur <strong>Auto-détecter</strong> pour remplir automatiquement l'Account ID.</span></label></li>
+          <li class="check-item"><label><input type="checkbox" /><span>9. Coller la clé dans QGIS ou ArcGIS Pro (<strong>Étape 4 &rarr; Token API Cloudflare</strong>) : l'Account ID est auto-détecté.</span></label></li>
         </ul>
 
         <div class="table-wrap">
@@ -344,14 +687,14 @@
               <td><code>Cloudflare Pages</code></td>
               <td><code>Edit</code></td>
               <td><span class="req-tag">Obligatoire</span></td>
-              <td>Crée le projet <code>.pages.dev</code>, envoie les fichiers GZIP/GeoJSON et publie la carte.</td>
+              <td>Crée le projet <code>.pages.dev</code>, envoie les fichiers GZIP/GeoJSON/PNG et publie la carte.</td>
             </tr>
             <tr>
               <td><code>Account &amp; Billing</code></td>
               <td><code>Account Settings</code></td>
               <td><code>Read</code></td>
               <td><span class="rec-tag">Recommandé</span></td>
-              <td>Permet au bouton <strong>Auto-détecter</strong> de lire votre Account ID sans copie manuelle.</td>
+              <td>Permet de détecter automatiquement votre Account ID sans copie manuelle.</td>
             </tr>
           </tbody>
         </table>
@@ -359,26 +702,26 @@
 
         <div class="figure cf-shot">
           <img src="screenshots/cf_step1_start_from_scratch.png" alt="Cloudflare étape 1 : saisir le nom du token et cliquer sur Start from scratch" />
-          <div class="figcaption">Étape A — Saisir le nom du token (1) et cliquer sur <code>Start from scratch</code> (2) &rarr; <code>Start with an Account policy</code>.</div>
+          <div class="figcaption">Étape A &mdash; Saisir le nom du token (1) et cliquer sur <code>Start from scratch</code> (2) &rarr; <code>Start with an Account policy</code>.</div>
         </div>
 
         <div class="figure cf-shot">
           <img src="screenshots/cf_step2_cloudflare_pages_edit.png" alt="Cloudflare étape 2 : rechercher Cloudflare Pages et cocher Edit sous Developer Platform" />
-          <div class="figcaption">Étape B — Conserver <code>All accounts</code> (1), rechercher <code>Cloudflare Pages</code> (2) et cocher <code>Edit</code> sous <code>Developer Platform</code> (3).</div>
+          <div class="figcaption">Étape B &mdash; Conserver <code>All accounts</code> (1), rechercher <code>Cloudflare Pages</code> (2) et cocher <code>Edit</code> sous <code>Developer Platform</code> (3).</div>
         </div>
 
         <div class="figure cf-shot">
           <img src="screenshots/cf_step3_account_settings_read.png" alt="Cloudflare étape 3 : rechercher Account Settings et cocher Read sous Account &amp; Billing" />
-          <div class="figcaption">Étape C — Rechercher <code>Account Settings</code> (1) et cocher <code>Read</code> sous <code>Account &amp; Billing</code> (2).</div>
+          <div class="figcaption">Étape C &mdash; Rechercher <code>Account Settings</code> (1) et cocher <code>Read</code> sous <code>Account &amp; Billing</code> (2).</div>
         </div>
 
         <div class="figure cf-shot">
           <img src="screenshots/cf_step4_token_summary.png" alt="Cloudflare étape 4 : vérifier les 2 permissions dans Token Summary puis cliquer sur Create Token" />
-          <div class="figcaption">Étape D — Vérifier les 2 permissions dans le résumé (1) puis cliquer sur <code>Create Token</code> (2).</div>
+          <div class="figcaption">Étape D &mdash; Vérifier les 2 permissions dans le résumé (1) puis cliquer sur <code>Create Token</code> (2).</div>
         </div>
 
         <div class="admonition warning">
-          <p class="admonition-title">Attention — Ne cochez pas toutes les autorisations Cloudflare</p>
+          <p class="admonition-title">Attention &mdash; Ne cochez pas toutes les autorisations Cloudflare</p>
           <div class="admonition-body">
             <p>
               Si vous utilisez le modèle <em>Read all resources</em> ou cochez toutes les permissions (<em>Read</em> / <em>Edit</em>), le déploiement fonctionnera
@@ -389,30 +732,30 @@
         </div>
 
         <div class="admonition note">
-          <p class="admonition-title">Note — Saisie manuelle de l'Account ID</p>
+          <p class="admonition-title">Note &mdash; Saisie manuelle de l'Account ID</p>
           <div class="admonition-body">
             <p>
               Si vous n'ajoutez pas <code>Account Settings : Read</code>, vous pouvez tout de même publier : copiez les 32 caractères de votre
-              Account ID visibles dans l'URL du tableau de bord (<code>dash.cloudflare.com/&lt;ACCOUNT_ID&gt;</code>) et collez-les dans le champ <strong>Account ID</strong> de QGIS.
+              Account ID visibles dans l'URL du tableau de bord (<code>dash.cloudflare.com/&lt;ACCOUNT_ID&gt;</code>) et collez-les dans le champ <strong>Account ID</strong>.
             </p>
           </div>
         </div>
 
-        <h3 id="visionneuse-maplibre">Visionneuse MapLibre GL JS générée</h3>
+        <h3 id="visionneuse-maplibre">Visionneuse interactive générée</h3>
         <p>
           La carte produite inclut une barre de recherche attributaire, des outils de mesure (distance et surface), sept fonds de carte sans clé API,
-          un sélecteur de thèmes QGIS, une légende détaillée avec compteurs d'entités, curseurs d'opacité et réorganisation des couches.
+          la table attributaire filtrable (export CSV), la légende interactive filtrable, le réordonnancement par glisser-déposer et l'export de mise en page Atlas PNG 300 DPI.
         </p>
         <div class="figure">
           <img src="screenshots/webgis_maplibre_viewer.png" alt="Visionneuse WebGIS MapLibre GL JS avec couches du Sénégal" />
-          <div class="figcaption">Figure 7 — Visionneuse interactive MapLibre GL JS générée à partir du projet QGIS.</div>
+          <div class="figcaption">Figure 8 &mdash; Visionneuse interactive MapLibre GL JS générée à partir du projet SIG.</div>
         </div>
       </section>
 
       <section class="doc-section" id="profils-equipe">
         <h2>Profils d'équipe (<code>.geosync.json</code>)</h2>
         <p>
-          Depuis le menu <strong>Profil &blacktriangledown;</strong> en haut du panneau, exportez un fichier <code>.geosync.json</code>
+          Dans QGIS, depuis le menu <strong>Profil &blacktriangledown;</strong> en haut du panneau, exportez un fichier <code>.geosync.json</code>
           contenant l'URL GeoServer, le workspace, les paramètres WebGIS et les couches sélectionnées pour le partager entre postes.
           Par sécurité, <strong>aucun mot de passe ni jeton API n'est enregistré</strong> dans ce fichier.
         </p>
@@ -421,7 +764,9 @@
       <section class="doc-section" id="depannage">
         <h2>Dépannage</h2>
         <ul>
-          <li><strong>Aperçu Wi-Fi inaccessible depuis un téléphone ou un autre ordinateur :</strong> vérifiez que les deux appareils sont sur le même réseau Wi-Fi, utilisez l'URL LAN (<code>http://192.168...</code>) et non <code>127.0.0.1</code>, et passez le profil réseau Windows en <em>Réseau privé</em> (ou autorisez QGIS dans le pare-feu Windows).</li>
+          <li><strong>Mise à jour de l'extension ArcGIS Pro non prise en compte :</strong> fermez complètement ArcGIS Pro puis relancez-le après avoir installé un nouveau fichier <code>.esriAddinX</code> afin que la DLL et les scripts embarqués soient rechargés en mémoire.</li>
+          <li><strong>Couches rasters rangées dans un groupe sous ArcGIS Pro :</strong> résolu nativement (les outils acceptent désormais <code>["GPLayer", "GPString"]</code> et le panneau envoie le chemin complet <code>longName</code>). Vérifiez simplement que vous utilisez la dernière version de l'Add-In.</li>
+          <li><strong>Aperçu Wi-Fi inaccessible depuis un téléphone ou un autre ordinateur :</strong> vérifiez que les deux appareils sont sur le même réseau Wi-Fi, utilisez l'URL LAN (<code>http://192.168...</code>) et non <code>127.0.0.1</code>, et passez le profil réseau Windows en <em>Réseau privé</em>.</li>
           <li><strong>Erreur Cloudflare sur l'Account ID :</strong> cliquez sur <strong>Auto-détecter</strong> avec la permission <code>Account Settings : Read</code>, ou collez les 32 caractères de l'URL <code>dash.cloudflare.com/&lt;ACCOUNT_ID&gt;</code>.</li>
           <li><strong>Couches volumineuses sur Cloudflare Pages :</strong> GeoSync Studio compresse en GZIP et découpe automatiquement les fichiers dépassant 22 Mo pour respecter la limite Cloudflare de 25 Mo par fichier.</li>
           <li><strong>Authentification GeoNode refusée (HTTP 401/403) :</strong> vérifiez l'adresse racine du portail (sans <code>/api/v2/</code>) et vos droits d'import ; si le portail désactive l'authentification par mot de passe sur l'API, utilisez un jeton OAuth2 avec la case <strong>Bearer Token</strong> cochée.</li>
@@ -431,15 +776,26 @@
       <section class="doc-section" id="architecture">
         <h2>Architecture &amp; Tests</h2>
         <p>
-          Le dépôt sépare le moteur Python indépendant (<code>geosync_core</code>, testable sans interface graphique) de l'interface PyQGIS
-          (<code>qgis_plugin/geosync_studio</code>). Une suite de 65 tests unitaires et d'intégration ainsi qu'un workflow GitHub Actions
-          vérifient chaque module (REST GeoServer, REST GeoNode API v2, Cloudflare Pages Direct Upload + BLAKE3, générateur SLD,
-          constructeur WebGIS, serveur HTTP/SSE et chargement dans QGIS).
+          Le dépôt sépare le moteur Python indépendant (<code>geosync_core</code> : GeoServer, GeoNode API v2, Cloudflare Pages + BLAKE3,
+          WebGIS MapLibre &amp; Leaflet, générateur de mise en page Atlas PNG 300 DPI, serveur HTTP/SSE et QR Code SVG) des deux interfaces natives :
         </p>
-<pre><code># Vérification syntaxique stricte et suite complète avec PyQGIS
-&amp; "C:\Program Files\QGIS 3.44.10\bin\python-qgis-ltr.bat" -W error::SyntaxWarning -m compileall -q geosync_core qgis_plugin
+        <ul>
+          <li><code>qgis_plugin/geosync_studio/</code> : extension PyQGIS (Qt5/Qt6, FR/EN, <code>QgsAuthManager</code>).</li>
+          <li><code>arcgis_pro/</code> : adaptateur ArcPy/CIM v3 (<code>arcgis_adapter.py</code>), boîte à outils Python (<code>GeoSyncStudio.pyt</code>) et Add-In natif C#/WPF <code>.NET 10</code> (<code>arcgis_pro/addin/</code>).</li>
+        </ul>
+        <p>
+          <strong>77 tests automatisés</strong> (unitaires et intégration PyQGIS / ArcGIS CIM / WebGIS / SSE) ainsi que l'analyse de sécurité <code>bandit</code> (0 alerte) valident chaque module.
+        </p>
+<pre><code># Tests complets (QGIS Python)
 &amp; "C:\Program Files\QGIS 3.44.10\bin\python-qgis-ltr.bat" -m unittest discover -s tests -v
-&amp; "C:\Program Files\QGIS 3.44.10\bin\python-qgis-ltr.bat" scripts\package_plugin.py</code></pre>
+
+# Tests ArcGIS Pro (Python 3.13)
+&amp; "C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe" -m unittest tests/test_arcgis_adapter.py tests/test_webgis_builder.py tests/test_webgis_server.py -v
+
+# Empaquetage QGIS + ArcGIS Pro (.esriAddinX et .zip)
+&amp; "C:\Program Files\QGIS 3.44.10\bin\python-qgis-ltr.bat" scripts\package_plugin.py
+&amp; "C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe" scripts\package_arcgis_addin.py --install
+&amp; "C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe" scripts\package_arcgis.py</code></pre>
       </section>
 
       <section class="doc-section" id="licence">

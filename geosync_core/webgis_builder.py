@@ -8,6 +8,7 @@ style.css, config.json, and optional data/*.geojson) supporting both:
 
 from __future__ import annotations
 
+import base64
 import gzip
 import html
 import json
@@ -123,18 +124,24 @@ class WebGISBuilder:
         embed_offline_js: bool = True,
         max_inline_js_bytes: int = 12 * 1024 * 1024,
         max_asset_bytes: int | None = None,
+        image_sources: dict[str, str | Path] | None = None,
     ) -> Path:
         """Build the complete WebGIS bundle in output_dir and return its Path."""
         out_path = Path(output_dir)
         out_path.mkdir(parents=True, exist_ok=True)
         data_dir = out_path / "data"
 
-        if geojson_sources or any(getattr(layer, "data_urls", None) for layer in config.layers):
+        if (
+            geojson_sources
+            or image_sources
+            or any(layer.mode == "image" or getattr(layer, "data_urls", None) for layer in config.layers)
+        ):
             data_dir.mkdir(parents=True, exist_ok=True)
 
         normalized_layers: list[dict] = []
         expected_geojson_names: set[str] = set()
         expected_gz_names: set[str] = set()
+        expected_png_names: set[str] = set()
         expected_js_names: set[str] = set()
         embedded_js_scripts: list[str] = []
 
@@ -215,9 +222,46 @@ class WebGISBuilder:
                             except OSError:
                                 pass
 
+            elif layer.mode == "image":
+                dest_name = f"{pub}.png"
+                src = None
+                if image_sources:
+                    src = (
+                        image_sources.get(layer.id)
+                        or image_sources.get(pub)
+                        or image_sources.get(layer.published_name)
+                    )
+                dest_path = data_dir / dest_name
+                if src is not None:
+                    src_path = Path(src)
+                    if src_path.is_file():
+                        if src_path.resolve() != dest_path.resolve():
+                            shutil.copy2(src_path, dest_path)
+                        layer_dict["data_url"] = f"data/{dest_name}"
+                if not layer_dict.get("data_url"):
+                    layer_dict["data_url"] = f"data/{dest_name}"
+                layer_dict["data_urls"] = [layer_dict["data_url"]]
+                expected_png_names.add(dest_name)
+                if embed_offline_js and dest_path.is_file():
+                    try:
+                        if dest_path.stat().st_size <= max_inline_js_bytes:
+                            js_name = f"{pub}.png.js"
+                            js_path = data_dir / js_name
+                            b64_txt = base64.b64encode(dest_path.read_bytes()).decode("ascii")
+                            data_uri = f"data:image/png;base64,{b64_txt}"
+                            js_body = (
+                                "window.__GEOSYNC_IMAGES__ = window.__GEOSYNC_IMAGES__ || {};\n"
+                                f"window.__GEOSYNC_IMAGES__[{json.dumps(pub)}] = {json.dumps(data_uri)};\n"
+                            )
+                            js_path.write_text(js_body, encoding="utf-8")
+                            expected_js_names.add(js_name)
+                            embedded_js_scripts.append(f"data/{js_name}")
+                    except OSError:
+                        pass
+
             normalized_layers.append(layer_dict)
 
-        # Remove any stale .geojson, .geojson.gz or .js left behind by deleted/unchecked layers or compressed swaps
+        # Remove any stale .geojson, .geojson.gz, .png or .js left behind by deleted/unchecked layers or compressed swaps
         if data_dir.is_dir():
             for stale_file in data_dir.glob("*.geojson"):
                 if stale_file.name not in expected_geojson_names:
@@ -229,6 +273,12 @@ class WebGISBuilder:
                 if stale_gz.name not in expected_gz_names:
                     try:
                         stale_gz.unlink()
+                    except OSError:
+                        pass
+            for stale_png in data_dir.glob("*.png"):
+                if stale_png.name not in expected_png_names:
+                    try:
+                        stale_png.unlink()
                     except OSError:
                         pass
             for stale_js in data_dir.glob("*.js"):
@@ -315,6 +365,7 @@ class WebGISBuilder:
         zip_path: str | Path,
         geojson_sources: dict[str, str | Path] | None = None,
         embed_offline_js: bool = True,
+        image_sources: dict[str, str | Path] | None = None,
     ) -> Path:
         """Build a standalone WebGIS bundle and package every asset cleanly into a single .zip file."""
         target = Path(zip_path)
@@ -329,6 +380,7 @@ class WebGISBuilder:
                     tmp_dir,
                     geojson_sources=geojson_sources,
                     embed_offline_js=embed_offline_js,
+                    image_sources=image_sources,
                 )
             )
             with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -1649,6 +1701,26 @@ html[data-sidebar-pos="right"] .sidebar-resizer { right: auto; left: 0; }
   height: auto;
   align-self: flex-start;
   border-radius: 4px;
+}
+
+.legend-raster-ramp {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 2px 0;
+}
+.legend-ramp-bar {
+  height: 12px;
+  width: 100%;
+  border-radius: 3px;
+  border: 1px solid rgba(15, 23, 42, 0.22);
+  box-sizing: border-box;
+}
+.legend-ramp-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: calc(11.2px * var(--font-scale));
+  color: var(--muted);
 }
 
 .map-wrap {
@@ -3411,6 +3483,18 @@ html[data-theme="floating"] .info-popover { top: 76px; }
     }
   }
 
+  function resolveImageLayerUrl(layer) {
+    const inlineImgs = window.__GEOSYNC_IMAGES__ || {};
+    if (window.location.protocol === "file:" && inlineImgs[layer.published_name]) {
+      return inlineImgs[layer.published_name];
+    }
+    if (layer.data_url) {
+      const sep = layer.data_url.includes("?") ? "&" : "?";
+      return layer.data_url + sep + "_v=" + encodeURIComponent(config.build_version || syncVersion);
+    }
+    return inlineImgs[layer.published_name] || BLANK_WMS_PNG;
+  }
+
   function addDataLayersToMap() {
     const orderedBottomToTop = [...(config.layers || [])].reverse();
     for (const layer of orderedBottomToTop) {
@@ -3446,6 +3530,30 @@ html[data-theme="floating"] .info-popover { top: 76px; }
           paint: { "raster-opacity": opacity, "raster-fade-duration": 0 }
         });
         createdIds.push(rId);
+      } else if (layer.mode === "image") {
+        const b = Array.isArray(layer.bounds) && layer.bounds.length === 4 ? layer.bounds.map(Number) : null;
+        if (b && b.every(Number.isFinite)) {
+          const srcId = "src_" + layer.published_name;
+          map.addSource(srcId, {
+            type: "image",
+            url: resolveImageLayerUrl(layer),
+            coordinates: [
+              [b[0], b[3]],
+              [b[2], b[3]],
+              [b[2], b[1]],
+              [b[0], b[1]]
+            ]
+          });
+          const rId = "lyr_" + layer.published_name + "_img";
+          map.addLayer({
+            id: rId,
+            type: "raster",
+            source: srcId,
+            layout: { visibility: vis },
+            paint: { "raster-opacity": opacity, "raster-fade-duration": 0 }
+          });
+          createdIds.push(rId);
+        }
       } else {
         const urls = layerUrlsFor(layer);
         const partCount = Math.max(1, urls.length);
@@ -3636,6 +3744,30 @@ html[data-theme="floating"] .info-popover { top: 76px; }
         items.push(
           '<div class="legend-item">' +
           renderSwatchHtml(rule.symbol) + "<span>" + escapeHtml(rule.label || "Règle") + "</span></div>"
+        );
+      }
+    } else if (st.renderer === "raster") {
+      if (Array.isArray(st.classes) && st.classes.length) {
+        for (const cls of st.classes) {
+          const cHex = escapeHtml(cls.color || "#64748B");
+          items.push(
+            '<div class="legend-item">' +
+            '<span class="legend-swatch polygon" style="background:' + cHex + ';border:1px solid rgba(15,23,42,0.22);"></span>' +
+            "<span>" + escapeHtml(cls.label || "") + "</span></div>"
+          );
+        }
+      } else if (Array.isArray(st.gradient) && st.gradient.length >= 2) {
+        const stopsCss = st.gradient.map((c) => escapeHtml(c)).join(", ");
+        items.push(
+          '<div class="legend-raster-ramp">' +
+          '<div class="legend-ramp-bar" style="background:linear-gradient(to right, ' + stopsCss + ');"></div>' +
+          '<div class="legend-ramp-labels"><span>' + escapeHtml(st.min_label || "") + "</span><span>" + escapeHtml(st.max_label || "") + "</span></div>" +
+          "</div>"
+        );
+      } else {
+        items.push(
+          '<div class="legend-item">' +
+          renderSwatchHtml(st.symbol) + "<span>" + escapeHtml(layer.name) + "</span></div>"
         );
       }
     } else {
@@ -3829,9 +3961,11 @@ html[data-theme="floating"] .info-popover { top: 76px; }
       if (grpKey && collapsedGroups.has(grpKey)) return;
 
       const featBadge =
-        typeof layer.feature_count === "number" && layer.feature_count > 0
-          ? '<span class="layer-count-pill">' + Number(layer.feature_count).toLocaleString("fr-FR") + "</span>"
-          : "";
+        layer.mode === "image"
+          ? '<span class="layer-count-pill">Raster</span>'
+          : (typeof layer.feature_count === "number" && layer.feature_count > 0
+              ? '<span class="layer-count-pill">' + Number(layer.feature_count).toLocaleString("fr-FR") + "</span>"
+              : "");
       const cachedStatus = layerStatusText.get(layer.published_name) || "";
       const statusHtml =
         '<span class="layer-status-pill' +
@@ -5260,7 +5394,7 @@ html[data-theme="floating"] .info-popover { top: 76px; }
       if (reloadRequired) {
         const toast = document.getElementById("sync-toast");
         if (toast) {
-          toast.textContent = "Mise à jour QGIS (v" + syncVersion + ")...";
+          toast.textContent = "Synchronisation de la carte (v" + syncVersion + ")...";
           toast.classList.remove("hidden");
         }
         setTimeout(() => window.location.reload(), 250);

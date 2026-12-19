@@ -320,9 +320,9 @@ def render_layout_export_js() -> str:
     ctx.save();
     // Subtle outer compass ring
     ctx.beginPath();
-    ctx.arc(cx, cy, 38, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 42, 0, Math.PI * 2);
     ctx.strokeStyle = "#CBD5E1";
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.6;
     ctx.stroke();
 
     function drawPointer(tipX, tipY, lX, lY, rX, rY, flipShade) {
@@ -334,7 +334,7 @@ def render_layout_export_js() -> str:
       ctx.fillStyle = flipShade ? "#FFFFFF" : "#0F172A";
       ctx.fill();
       ctx.strokeStyle = "#0F172A";
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.6;
       ctx.stroke();
 
       ctx.beginPath();
@@ -348,57 +348,57 @@ def render_layout_export_js() -> str:
     }
 
     // Balanced shorter South, East, West pointers
-    drawPointer(cx + 34, cy, cx + 9, cy - 9, cx + 9, cy + 9, false);
-    drawPointer(cx - 34, cy, cx - 9, cy + 9, cx - 9, cy - 9, false);
-    drawPointer(cx, cy + 34, cx + 9, cy + 9, cx - 9, cy + 9, false);
+    drawPointer(cx + 38, cy, cx + 10, cy - 10, cx + 10, cy + 10, false);
+    drawPointer(cx - 38, cy, cx - 10, cy + 10, cx - 10, cy - 10, false);
+    drawPointer(cx, cy + 38, cx + 10, cy + 10, cx - 10, cy + 10, false);
     // Prominent North pointer
-    drawPointer(cx, cy - 52, cx - 13, cy - 11, cx + 13, cy - 11, false);
+    drawPointer(cx, cy - 58, cx - 15, cy - 12, cx + 15, cy - 12, false);
 
-    // Bold N and subtle cardinal labels (S / O / E)
+    // Bold N and clear cardinal labels (S / O / E)
     ctx.fillStyle = "#0F172A";
-    ctx.font = "bold 30px " + CART_FONT;
+    ctx.font = "bold 42px " + CART_FONT;
     ctx.textAlign = "center";
     ctx.textBaseline = "bottom";
-    ctx.fillText("N", cx, cy - 56);
+    ctx.fillText("N", cx, cy - 62);
 
-    ctx.fillStyle = "#475569";
-    ctx.font = "bold 18px " + CART_FONT;
+    ctx.fillStyle = "#334155";
+    ctx.font = "bold 28px " + CART_FONT;
     ctx.textBaseline = "top";
-    ctx.fillText("S", cx, cy + 40);
+    ctx.fillText("S", cx, cy + 46);
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
-    ctx.fillText("O", cx - 42, cy);
+    ctx.fillText("O", cx - 50, cy);
     ctx.textAlign = "left";
-    ctx.fillText("E", cx + 42, cy);
+    ctx.fillText("E", cx + 50, cy);
     ctx.restore();
   }
 
   function drawScaleBar(ctx, centerX, y, metersPerPx, maxBarPx) {
-    const capPx = maxBarPx || 370;
-    const rawMeters = metersPerPx * (capPx * 0.82);
+    const capPx = maxBarPx || 480;
+    const rawMeters = metersPerPx * (capPx * 0.88);
     const totalMeters = pickNiceScaleMeters(Math.max(10, rawMeters));
-    const barPx = Math.max(150, Math.min(capPx, totalMeters / metersPerPx));
+    const barPx = Math.max(200, Math.min(capPx, totalMeters / metersPerPx));
     const isKm = totalMeters >= 1000;
     const maxVal = isKm ? totalMeters / 1000 : totalMeters;
     const unit = isKm ? "Km" : "m";
     const segs = 4;
     const segW = barPx / segs;
-    const barH = 16;
+    const barH = 26;
 
     ctx.save();
-    ctx.font = "bold 22px " + CART_FONT;
+    ctx.font = "bold 38px " + CART_FONT;
     const unitW = ctx.measureText(unit).width;
-    const totalW = barPx + 12 + unitW;
+    const totalW = barPx + 16 + unitW;
     const x = Math.round(centerX - totalW * 0.5);
 
     const fmtTick = (v) => (Math.abs(v - Math.round(v)) < 1e-6 ? String(Math.round(v)) : v.toFixed(1));
     ctx.fillStyle = "#111827";
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText(unit, x + barPx + 12, y + barH * 0.5);
+    ctx.fillText(unit, x + barPx + 16, y + barH * 0.5);
 
     ctx.strokeStyle = "#111827";
-    ctx.lineWidth = 1.8;
+    ctx.lineWidth = 2.2;
     for (let i = 0; i < segs; i++) {
       ctx.fillStyle = i % 2 === 0 ? "#111827" : "#FFFFFF";
       ctx.fillRect(x + i * segW, y, segW, barH);
@@ -406,13 +406,15 @@ def render_layout_export_js() -> str:
     }
 
     ctx.fillStyle = "#111827";
-    ctx.font = "bold 22px " + CART_FONT;
+    ctx.font = "bold 38px " + CART_FONT;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
-    ctx.fillText("0", x, y + barH + 8);
-    ctx.fillText(fmtTick(maxVal * 0.25), x + segW, y + barH + 8);
-    ctx.fillText(fmtTick(maxVal * 0.5), x + segW * 2, y + barH + 8);
-    ctx.fillText(fmtTick(maxVal), x + barPx, y + barH + 8);
+    ctx.fillText("0", x, y + barH + 12);
+    if (segW >= 54) {
+      ctx.fillText(fmtTick(maxVal * 0.25), x + segW, y + barH + 12);
+    }
+    ctx.fillText(fmtTick(maxVal * 0.5), x + segW * 2, y + barH + 12);
+    ctx.fillText(fmtTick(maxVal), x + barPx, y + barH + 12);
     ctx.restore();
   }
 
@@ -499,6 +501,31 @@ def render_layout_export_js() -> str:
       } else if (st.renderer === "rule_based" && Array.isArray(st.rules)) {
         for (const r of st.rules.slice(0, 16)) {
           rows.push({ label: String(r.label || "Règle"), sym: r.symbol || st.symbol || {} });
+        }
+      } else if (st.renderer === "raster") {
+        if (Array.isArray(st.classes) && st.classes.length) {
+          for (const cls of st.classes.slice(0, 20)) {
+            rows.push({
+              label: String(cls.label || ""),
+              sym: {
+                has_fill: true,
+                fill_color: cls.color || "#64748B",
+                fill_opacity: typeof cls.opacity === "number" ? cls.opacity : 1.0,
+                has_stroke: true,
+                stroke_color: "#334155",
+                stroke_width: 1.0
+              }
+            });
+          }
+        } else if (Array.isArray(st.gradient) && st.gradient.length >= 2) {
+          rows.push({
+            isGradient: true,
+            gradient: st.gradient,
+            minLabel: String(st.min_label || ""),
+            maxLabel: String(st.max_label || "")
+          });
+        } else {
+          rows.push({ label: String(lyr.name), sym: st.symbol || {} });
         }
       } else {
         rows.push({ label: String((st.symbol && st.symbol.label) || lyr.name), sym: st.symbol || {} });
@@ -602,10 +629,10 @@ def render_layout_export_js() -> str:
     const isLayout = mode === "layout";
     const W = isLayout ? 2480 : 1800;
     const H = isLayout ? 1754 : 1200;
-    const mx = isLayout ? 156 : 0;
-    const my = isLayout ? 204 : 0;
-    const mw = isLayout ? 1542 : W;
-    const mh = isLayout ? 1432 : H;
+    const mx = isLayout ? 158 : 0;
+    const my = isLayout ? 232 : 0;
+    const mw = isLayout ? 1480 : W;
+    const mh = isLayout ? 1392 : H;
 
     const canvas = document.createElement("canvas");
     canvas.width = W;
@@ -759,6 +786,30 @@ def render_layout_export_js() -> str:
         continue;
       }
 
+      if (layer.mode === "image" && Array.isArray(layer.bounds) && layer.bounds.length === 4) {
+        const b = layer.bounds.map(Number);
+        if (b.every(Number.isFinite)) {
+          const inlineImgs = window.__GEOSYNC_IMAGES__ || {};
+          const imgSrc =
+            window.location.protocol === "file:" && inlineImgs[layer.published_name]
+              ? inlineImgs[layer.published_name]
+              : (layer.data_url ? layer.data_url + (layer.data_url.includes("?") ? "&" : "?") + "_v=" + syncVersion : "");
+          let rImg = imgSrc.startsWith("data:image/") ? await loadDataImage(imgSrc) : await loadImageCors(imgSrc);
+          if (!rImg && inlineImgs[layer.published_name]) {
+            rImg = await loadDataImage(inlineImgs[layer.published_name]);
+          }
+          if (rImg) {
+            const tl = projectLngLat(b[0], b[3]);
+            const br = projectLngLat(b[2], b[1]);
+            ctx.save();
+            ctx.globalAlpha = layerOp;
+            ctx.drawImage(rImg, tl[0], tl[1], br[0] - tl[0], br[1] - tl[1]);
+            ctx.restore();
+          }
+        }
+        continue;
+      }
+
       const gj = geojsonCache && geojsonCache.get(layer.published_name);
       if (!gj || !Array.isArray(gj.features)) continue;
       const st = layer.style || {};
@@ -879,7 +930,7 @@ def render_layout_export_js() -> str:
                 text: String(rawLbl).trim(),
                 x: anchorPx[0],
                 y: anchorPx[1],
-                size: Math.max(15, Math.min(30, Math.round(Number(st.labels.size || 12) * 1.45))),
+                size: Math.max(20, Math.min(38, Math.round(Number(st.labels.size || 12) * 1.85))),
                 color: st.labels.color || "#111827",
                 bold: st.labels.bold !== false,
                 italic: Boolean(st.labels.italic),
@@ -914,7 +965,7 @@ def render_layout_export_js() -> str:
       ctx.lineJoin = "round";
       if (lbl.haloWidth > 0) {
         ctx.strokeStyle = lbl.halo;
-        ctx.lineWidth = Math.max(2.5, lbl.haloWidth * 2.8);
+        ctx.lineWidth = Math.max(3.2, lbl.haloWidth * 3.2);
         ctx.strokeText(lbl.text, lx, ly);
       }
       ctx.fillStyle = lbl.color;
@@ -936,50 +987,50 @@ def render_layout_export_js() -> str:
       ctx.lineWidth = 1.0;
       ctx.strokeRect(38, 38, 2404, 1678);
 
-      // Zone 1: Institutional Top Title Banner (x = 38..2442, y = 38..136)
+      // Zone 1: Institutional Top Title Banner (x = 38..2442, y = 38..152)
       ctx.fillStyle = "#F8FAFC";
-      ctx.fillRect(39, 39, 2402, 97);
+      ctx.fillRect(39, 39, 2402, 113);
       ctx.beginPath();
       ctx.strokeStyle = "#1E293B";
       ctx.lineWidth = 1.8;
-      ctx.moveTo(38, 136); ctx.lineTo(2442, 136);
+      ctx.moveTo(38, 152); ctx.lineTo(2442, 152);
       ctx.stroke();
 
       const mapTitle = (config.title || "Carte Interactive").trim();
       if (mapTitle) {
         ctx.save();
-        let titlePx = 48;
+        let titlePx = 68;
         ctx.font = "bold " + titlePx + "px " + CART_FONT;
-        while (titlePx > 26 && ctx.measureText(mapTitle).width > 2280) {
+        while (titlePx > 34 && ctx.measureText(mapTitle).width > 2300) {
           titlePx -= 2;
           ctx.font = "bold " + titlePx + "px " + CART_FONT;
         }
-        const titleW = Math.min(ctx.measureText(mapTitle).width, 2280);
+        const titleW = Math.min(ctx.measureText(mapTitle).width, 2300);
         const tx = 1240;
-        const ty = 84;
+        const ty = 93;
         ctx.fillStyle = "#0F172A";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(mapTitle, tx, ty, 2280);
+        ctx.fillText(mapTitle, tx, ty, 2300);
         ctx.beginPath();
         ctx.strokeStyle = "#0F172A";
-        ctx.lineWidth = 2.4;
-        ctx.moveTo(tx - titleW * 0.5, 113);
-        ctx.lineTo(tx + titleW * 0.5, 113);
+        ctx.lineWidth = 3.0;
+        ctx.moveTo(tx - titleW * 0.5, 132);
+        ctx.lineTo(tx + titleW * 0.5, 132);
         ctx.stroke();
         ctx.restore();
       }
 
-      // Zone 2A: Pure Map Frame (mx=156, my=204, mw=1570, mh=1432) + 4-sided Coordinates
+      // Zone 2A: Pure Map Frame (mx=158, my=232, mw=1480, mh=1392) + 4-sided Coordinates (4 ticks per axis)
       ctx.strokeStyle = "#0F172A";
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 2.6;
       ctx.strokeRect(mx, my, mw, mh);
 
-      const xTicks = 5;
+      const xTicks = 4;
       const yTicks = 4;
       ctx.fillStyle = "#111827";
-      ctx.font = "bold 25px " + CART_FONT;
-      ctx.lineWidth = 2.0;
+      ctx.font = "bold 44px " + CART_FONT;
+      ctx.lineWidth = 2.6;
 
       for (let i = 0; i < xTicks; i++) {
         const frac = (i + 0.5) / xTicks;
@@ -987,14 +1038,14 @@ def render_layout_export_js() -> str:
         const mercX = vMinMx + (vMaxMx - vMinMx) * frac;
         const deg = mercToLngLat(mercX, centerMy)[0];
         const txt = formatCoordLabel(deg, true);
-        // Top tick & label (y = 188)
-        ctx.beginPath(); ctx.moveTo(px, my); ctx.lineTo(px, my - 12); ctx.stroke();
+        // Top tick & label
+        ctx.beginPath(); ctx.moveTo(px, my); ctx.lineTo(px, my - 14); ctx.stroke();
         ctx.textAlign = "center"; ctx.textBaseline = "bottom";
-        ctx.fillText(txt, px, my - 16);
-        // Bottom tick & label (y = 1652)
-        ctx.beginPath(); ctx.moveTo(px, my + mh); ctx.lineTo(px, my + mh + 12); ctx.stroke();
+        ctx.fillText(txt, px, my - 20);
+        // Bottom tick & label
+        ctx.beginPath(); ctx.moveTo(px, my + mh); ctx.lineTo(px, my + mh + 14); ctx.stroke();
         ctx.textAlign = "center"; ctx.textBaseline = "top";
-        ctx.fillText(txt, px, my + mh + 16);
+        ctx.fillText(txt, px, my + mh + 20);
       }
 
       for (let j = 0; j < yTicks; j++) {
@@ -1003,80 +1054,81 @@ def render_layout_export_js() -> str:
         const mercY = vMaxMy - (vMaxMy - vMinMy) * frac;
         const deg = mercToLngLat(centerMx, mercY)[1];
         const txt = formatCoordLabel(deg, false);
-        // Left tick & rotated label (x = 138)
-        ctx.beginPath(); ctx.moveTo(mx, py); ctx.lineTo(mx - 12, py); ctx.stroke();
+        // Left tick & rotated label
+        ctx.beginPath(); ctx.moveTo(mx, py); ctx.lineTo(mx - 14, py); ctx.stroke();
         ctx.save();
-        ctx.translate(mx - 18, py);
+        ctx.translate(mx - 22, py);
         ctx.rotate(-Math.PI / 2);
         ctx.textAlign = "center"; ctx.textBaseline = "bottom";
         ctx.fillText(txt, 0, 0);
         ctx.restore();
-        // Right tick & rotated label (x = 1744, leaving >80px clean gutter before sidebar)
-        ctx.beginPath(); ctx.moveTo(mx + mw, py); ctx.lineTo(mx + mw + 12, py); ctx.stroke();
+        // Right tick & rotated label (clean 48px gutter before right column at x=1752)
+        ctx.beginPath(); ctx.moveTo(mx + mw, py); ctx.lineTo(mx + mw + 14, py); ctx.stroke();
         ctx.save();
-        ctx.translate(mx + mw + 18, py);
+        ctx.translate(mx + mw + 22, py);
         ctx.rotate(-Math.PI / 2);
         ctx.textAlign = "center"; ctx.textBaseline = "top";
         ctx.fillText(txt, 0, 0);
         ctx.restore();
       }
 
-      // Zone 2B: Framed Right Cartographic Column aligned strictly to map (1828, 204, 588, 1432)
-      // Compartment 1 — Orientation (y = 204..374)
+      // Zone 2B: Framed Right Cartographic Column aligned strictly to map (1752, 232, 664, 1392)
+      // Compartment 1 — Orientation (y = 232..412)
       ctx.fillStyle = "#F8FAFC";
-      ctx.fillRect(1828, 204, 588, 170);
-      drawNorthArrow(ctx, 2122, 304);
+      ctx.fillRect(1752, 232, 664, 180);
+      drawNorthArrow(ctx, 2084, 332);
       ctx.beginPath();
       ctx.strokeStyle = "#CBD5E1";
       ctx.lineWidth = 1.6;
-      ctx.moveTo(1828, 374); ctx.lineTo(2416, 374);
+      ctx.moveTo(1752, 412); ctx.lineTo(2416, 412);
       ctx.stroke();
 
-      // Compartment 2 — Enlarged Dedicated Legend (y = 374..1364)
+      // Compartment 2 — Enlarged Dedicated Legend (y = 412..1300)
       ctx.fillStyle = "#FFFFFF";
-      ctx.fillRect(1828, 374, 588, 990);
+      ctx.fillRect(1752, 412, 664, 888);
       const blocks = buildLegendEntries(config.layers || []);
       if (blocks.length > 0) {
         ctx.save();
         ctx.beginPath();
-        ctx.rect(1832, 378, 580, 982);
+        ctx.rect(1756, 416, 656, 880);
         ctx.clip();
 
         ctx.fillStyle = "#0F172A";
-        ctx.font = "bold 42px " + CART_FONT;
+        ctx.font = "bold 56px " + CART_FONT;
         ctx.textAlign = "left";
         ctx.textBaseline = "top";
-        ctx.fillText("Légende", 1858, 392);
+        ctx.fillText("Légende", 1784, 424);
 
         ctx.beginPath();
         ctx.strokeStyle = "#CBD5E1";
-        ctx.lineWidth = 1.6;
-        ctx.moveTo(1858, 446); ctx.lineTo(2386, 446);
+        ctx.lineWidth = 1.8;
+        ctx.moveTo(1784, 492); ctx.lineTo(2384, 492);
         ctx.stroke();
 
-        const startY = 466;
-        const maxLegY = 1352;
+        const startY = 510;
+        const maxLegY = 1288;
         const availH = maxLegY - startY;
         let neededH = 0;
         blocks.forEach((b, idx) => {
-          neededH += 50 + b.rows.length * 48 + (idx < blocks.length - 1 ? 32 : 0);
+          const rowsH = b.rows.reduce((acc, r) => acc + (r.isGradient ? 106 : 62), 0);
+          neededH += 64 + rowsH + (idx < blocks.length - 1 ? 38 : 0);
         });
         const k = neededH > availH
-          ? Math.max(0.55, (availH - 12) / neededH)
-          : (neededH < availH * 0.60 ? Math.min(1.12, (availH * 0.68) / Math.max(1, neededH)) : 1.0);
+          ? Math.max(0.58, (availH - 12) / neededH)
+          : (neededH < availH * 0.68 ? Math.min(1.16, (availH * 0.74) / Math.max(1, neededH)) : 1.0);
 
-        const grpFont = Math.round(32 * Math.min(1.08, k));
-        const rowFont = Math.round(28 * Math.min(1.08, k));
-        const grpStep = Math.round(50 * k);
-        const rowStep = Math.round(48 * k);
-        const grpGap = Math.round(32 * k);
-        const swatchW = Math.round(60 * Math.max(0.75, Math.min(1.10, k)));
-        const swatchH = Math.round(32 * Math.max(0.75, Math.min(1.10, k)));
-        const titleX = 1858;
+        const grpFont = Math.round(46 * Math.min(1.12, k));
+        const rowFont = Math.round(40 * Math.min(1.12, k));
+        const grpStep = Math.round(64 * k);
+        const rowStep = Math.round(62 * k);
+        const grpGap = Math.round(38 * k);
+        const swatchW = Math.round(78 * Math.max(0.78, Math.min(1.12, k)));
+        const swatchH = Math.round(42 * Math.max(0.78, Math.min(1.12, k)));
+        const titleX = 1784;
         const swatchX = titleX + 26;
-        const textX = swatchX + swatchW + 18;
-        const maxTitleW = 2386 - titleX;
-        const maxRowTextW = 2386 - textX;
+        const textX = swatchX + swatchW + 20;
+        const maxTitleW = 2384 - titleX;
+        const maxRowTextW = 2384 - textX;
 
         let curY = startY;
         let omittedCount = 0;
@@ -1107,12 +1159,39 @@ def render_layout_export_js() -> str:
 
           // Indented symbology rows underneath
           for (let rIdx = 0; rIdx < b.rows.length; rIdx++) {
-            if (curY + rowStep > maxLegY) {
+            const row = b.rows[rIdx];
+            const thisStep = row.isGradient ? Math.round(106 * k) : rowStep;
+            if (curY + thisStep > maxLegY) {
               overflowed = true;
               omittedCount += (b.rows.length - rIdx);
               break;
             }
-            const row = b.rows[rIdx];
+            if (row.isGradient && Array.isArray(row.gradient) && row.gradient.length >= 2) {
+              const barW = Math.min(550, 2384 - swatchX);
+              const barH = Math.round(38 * Math.max(0.78, Math.min(1.12, k)));
+              const barY = curY + 4;
+              const grad = ctx.createLinearGradient(swatchX, 0, swatchX + barW, 0);
+              const nSt = row.gradient.length;
+              row.gradient.forEach((colHex, gIdx) => {
+                grad.addColorStop(nSt > 1 ? gIdx / (nSt - 1) : 0, String(colHex || "#64748B"));
+              });
+              ctx.save();
+              ctx.fillStyle = grad;
+              ctx.fillRect(swatchX, barY, barW, barH);
+              ctx.strokeStyle = "#334155";
+              ctx.lineWidth = 1.4;
+              ctx.strokeRect(swatchX, barY, barW, barH);
+              ctx.fillStyle = "#1E293B";
+              ctx.font = "bold " + Math.max(30, Math.round(rowFont * 0.88)) + "px " + CART_FONT;
+              ctx.textBaseline = "top";
+              ctx.textAlign = "left";
+              ctx.fillText(String(row.minLabel || ""), swatchX, barY + barH + 8);
+              ctx.textAlign = "right";
+              ctx.fillText(String(row.maxLabel || ""), swatchX + barW, barY + barH + 8);
+              ctx.restore();
+              curY += thisStep;
+              continue;
+            }
             const sy = curY + Math.round((rowStep - swatchH) / 2);
             drawLegendSwatch(ctx, swatchX, sy, swatchW, swatchH, row.sym, b.gType, imgCache);
             ctx.fillStyle = "#1E293B";
@@ -1131,7 +1210,7 @@ def render_layout_export_js() -> str:
             ctx.beginPath();
             ctx.strokeStyle = "#F1F5F9";
             ctx.lineWidth = 1.2;
-            ctx.moveTo(1858, sepY); ctx.lineTo(2386, sepY);
+            ctx.moveTo(1784, sepY); ctx.lineTo(2384, sepY);
             ctx.stroke();
             curY += grpGap;
           }
@@ -1139,68 +1218,68 @@ def render_layout_export_js() -> str:
 
         if (overflowed && omittedCount > 0) {
           ctx.fillStyle = "#475569";
-          ctx.font = "italic " + Math.max(18, rowFont - 2) + "px " + CART_FONT;
+          ctx.font = "italic " + Math.max(24, rowFont - 4) + "px " + CART_FONT;
           ctx.textAlign = "left";
           ctx.textBaseline = "top";
-          ctx.fillText("+ " + omittedCount + " autres…", swatchX, Math.min(curY + 4, maxLegY - 24));
+          ctx.fillText("+ " + omittedCount + " autres…", swatchX, Math.min(curY + 4, maxLegY - 28));
         }
         ctx.restore();
       }
 
-      // Compartment 3 — Scale Bar & Metadata Cartouche (y = 1364..1636)
+      // Compartment 3 — Scale Bar & Metadata Cartouche (y = 1300..1624)
       ctx.fillStyle = "#F8FAFC";
-      ctx.fillRect(1828, 1364, 588, 272);
+      ctx.fillRect(1752, 1300, 664, 324);
       ctx.beginPath();
       ctx.strokeStyle = "#1E293B";
       ctx.lineWidth = 1.8;
-      ctx.moveTo(1828, 1364); ctx.lineTo(2416, 1364);
+      ctx.moveTo(1752, 1300); ctx.lineTo(2416, 1300);
       ctx.stroke();
 
       const centerLatRad = (mercToLngLat(centerMx, centerMy)[1] * Math.PI) / 180;
       const metersPerPx = (1 / scale) * Math.cos(centerLatRad);
-      drawScaleBar(ctx, 2122, 1408, metersPerPx, 370);
+      drawScaleBar(ctx, 2084, 1338, metersPerPx, 480);
 
       ctx.beginPath();
       ctx.strokeStyle = "#CBD5E1";
       ctx.lineWidth = 1.2;
-      ctx.moveTo(1864, 1484); ctx.lineTo(2380, 1484);
+      ctx.moveTo(1788, 1438); ctx.lineTo(2380, 1438);
       ctx.stroke();
 
       const authorRaw = (config.author || "").trim();
       const projTxt = "Projection : " + ((config.project_crs || "").trim() || "WGS 84 / EPSG:3857");
 
       ctx.save();
-      let projPx = 24;
+      let projPx = 40;
       ctx.font = "bold " + projPx + "px " + CART_FONT;
-      while (projPx > 17 && ctx.measureText(projTxt).width > 520) {
+      while (projPx > 24 && ctx.measureText(projTxt).width > 604) {
         projPx -= 1;
         ctx.font = "bold " + projPx + "px " + CART_FONT;
       }
       ctx.fillStyle = "#1E293B";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(projTxt, 2122, authorRaw ? 1528 : 1556, 520);
+      ctx.fillText(projTxt, 2084, authorRaw ? 1492 : 1532, 604);
       ctx.restore();
 
       if (authorRaw) {
         ctx.save();
-        let authPx = 26;
+        let authPx = 46;
         ctx.font = "bold " + authPx + "px " + CART_FONT;
-        while (authPx > 18 && ctx.measureText(authorRaw).width > 520) {
+        while (authPx > 26 && ctx.measureText(authorRaw).width > 604) {
           authPx -= 1;
           ctx.font = "bold " + authPx + "px " + CART_FONT;
         }
         ctx.fillStyle = "#0F172A";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(authorRaw, 2122, 1584, 520);
+        ctx.fillText(authorRaw, 2084, 1568, 604);
         ctx.restore();
       }
 
       // Outer crisp frame of Right Column drawn LAST for razor-sharp corners
       ctx.strokeStyle = "#0F172A";
-      ctx.lineWidth = 2.4;
-      ctx.strokeRect(1828, 204, 588, 1432);
+      ctx.lineWidth = 2.6;
+      ctx.strokeRect(1752, 232, 664, 1392);
 
       ctx.restore();
     }

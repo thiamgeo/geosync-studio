@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import gzip
 import json
 import sys
@@ -681,10 +682,16 @@ class TestWebGISBuilder(unittest.TestCase):
                 "const W = isLayout ? 2480 : 1800;",
                 "const H = isLayout ? 1754 : 1200;",
                 "const swatchX = titleX + 26;",
-                "strokeRect(1828, 204, 588, 1432)",
-                'ctx.fillText("O", cx - 42, cy);',
-                'ctx.fillText("E", cx + 42, cy);',
-                'ctx.fillText("S", cx, cy + 40);',
+                "const xTicks = 4;",
+                "const yTicks = 4;",
+                "let titlePx = 68;",
+                "bold 56px ",
+                "bold 44px ",
+                "bold 38px ",
+                "strokeRect(1752, 232, 664, 1392)",
+                'ctx.fillText("O", cx - 50, cy);',
+                'ctx.fillText("E", cx + 50, cy);',
+                'ctx.fillText("S", cx, cy + 46);',
                 "isGroup: true",
             ):
                 self.assertIn(token, app_js)
@@ -743,6 +750,96 @@ class TestWebGISBuilder(unittest.TestCase):
             self.assertNotIn('authorRaw + ", " + yearStr', app_js)
             self.assertNotIn("btn-share", app_js)
             self.assertNotIn("share-modal", app_js)
+
+    def test_image_raster_layer_maplibre_leaflet_and_layout_export(self) -> None:
+        tiny_png = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        )
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            src_png = tmp / "aptitude.png"
+            src_png.write_bytes(tiny_png)
+
+            layers = [
+                WebGISLayerConfig(
+                    id="r1",
+                    name="Aptitude maraîchage",
+                    published_name="aptitude",
+                    mode="image",
+                    geometry_type="raster",
+                    bounds=[-17.30, 14.70, -17.15, 14.85],
+                    style={
+                        "renderer": "raster",
+                        "kind": "unique",
+                        "classes": [
+                            {"label": "1 - Très faible", "color": "#FF0000", "opacity": 1.0},
+                            {"label": "5 - Très élevée", "color": "#267300", "opacity": 1.0},
+                        ],
+                    },
+                ),
+                WebGISLayerConfig(
+                    id="r2",
+                    name="Pente (%)",
+                    published_name="pente",
+                    mode="image",
+                    geometry_type="raster",
+                    bounds=[-17.30, 14.70, -17.15, 14.85],
+                    style={
+                        "renderer": "raster",
+                        "kind": "stretch",
+                        "gradient": ["#000000", "#FFFFFF"],
+                        "min_label": "0",
+                        "max_label": "42",
+                    },
+                ),
+            ]
+            imgs = {"aptitude": src_png, "pente": src_png}
+
+            ml_cfg = WebGISProjectConfig(
+                title="Raster Test MapLibre",
+                mode="standalone",
+                engine="maplibre",
+                bounds=[-17.30, 14.70, -17.15, 14.85],
+                layers=layers,
+            )
+            ml_dir = WebGISBuilder().build(ml_cfg, tmp / "ml", image_sources=imgs)
+            self.assertTrue((ml_dir / "data" / "aptitude.png").is_file())
+            self.assertTrue((ml_dir / "data" / "aptitude.png.js").is_file())
+            self.assertIn("window.__GEOSYNC_IMAGES__", (ml_dir / "data" / "aptitude.png.js").read_text(encoding="utf-8"))
+            ml_html = (ml_dir / "index.html").read_text(encoding="utf-8")
+            self.assertIn('<script src="data/aptitude.png.js"></script>', ml_html)
+            ml_app = (ml_dir / "app.js").read_text(encoding="utf-8")
+            for token in (
+                'layer.mode === "image"',
+                "resolveImageLayerUrl",
+                'st.renderer === "raster"',
+                "row.isGradient",
+            ):
+                self.assertIn(token, ml_app)
+
+            lf_cfg = WebGISProjectConfig(
+                title="Raster Test Leaflet",
+                mode="standalone",
+                engine="leaflet",
+                bounds=[-17.30, 14.70, -17.15, 14.85],
+                layers=layers,
+            )
+            lf_dir = WebGISBuilder().build(lf_cfg, tmp / "lf", image_sources=imgs)
+            lf_app = (lf_dir / "app.js").read_text(encoding="utf-8")
+            for token in (
+                'layer.mode === "image"',
+                "L.imageOverlay(",
+                "resolveLeafletImageUrl",
+                'st.renderer === "raster"',
+            ):
+                self.assertIn(token, lf_app)
+
+            zip_path = WebGISBuilder().export_zip(ml_cfg, tmp / "out_raster.zip", image_sources=imgs)
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                names = set(zf.namelist())
+                self.assertIn("data/aptitude.png", names)
+                self.assertIn("data/aptitude.png.js", names)
+                self.assertIn("data/pente.png", names)
 
 
 if __name__ == "__main__":

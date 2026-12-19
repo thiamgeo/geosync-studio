@@ -26,3 +26,11 @@ Thumbs.db
 
 # Internal specifications (excluded from public repo)
 CAHIER_DES_CHARGES.md
+
+# ArcGIS Pro .NET Add-In build outputs
+arcgis_pro/addin/bin/
+arcgis_pro/addin/obj/
+*.esriAddinX
+
+# Tooling lockfile
+uv.lock
