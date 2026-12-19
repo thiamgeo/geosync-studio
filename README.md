@@ -38,12 +38,6 @@ Depuis n'importe quelle carte WebGIS générée par **QGIS** ou **ArcGIS Pro** (
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/atlas_mise_en_page_300dpi.png" alt="Exemple mixte Vecteur et Raster généré depuis ArcGIS Pro : Zones à risque d'incendie — Thiès" width="100%" />
-  <br />
-  <em>Exemple mixte Vecteur + Raster généré depuis ArcGIS Pro (« Zones à risque d'incendie — Thiès », <code>EPSG:32628</code>) : 10 citernes graduées, limite départementale <code>Lim_Dept_Thies1</code>, rasters <code>zi_Citernes</code> (8 classes uniques) et <code>Zone_a_risk</code>, et coordonnées 4×4 agrandies.</em>
-</p>
-
-<p align="center">
   <img src="docs/screenshots/qgis_workspace.png" alt="QGIS avec le panneau GeoSync Studio sur un projet du Sénégal" width="100%" />
   <br />
   <em>Interface réelle de QGIS avec GeoSync Studio ancré à droite sur un projet multi-sources (PostGIS et fichiers locaux).</em>

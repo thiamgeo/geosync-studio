@@ -841,6 +841,41 @@ class TestWebGISBuilder(unittest.TestCase):
                 self.assertIn("data/aptitude.png.js", names)
                 self.assertIn("data/pente.png", names)
 
+    def test_graduated_proportional_point_legend_and_heading_in_both_engines(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            gj = tmp / "citernes.geojson"
+            gj.write_text('{"type":"FeatureCollection","features":[]}', encoding="utf-8")
+            layers = [
+                WebGISLayerConfig(
+                    id="c1",
+                    name="Citernes",
+                    published_name="citernes",
+                    mode="geojson",
+                    geometry_type="point",
+                    style={
+                        "renderer": "graduated",
+                        "field": "S_Volume",
+                        "heading": "S_Volume",
+                        "ranges": [
+                            {"lower": 0, "upper": 0, "label": "0,000000", "symbol": {"marker_shape": "circle", "radius": 3.9, "fill_color": "#005CE6", "stroke_color": "#FFFFFF", "stroke_width": 0.9}},
+                            {"lower": 0, "upper": 2946200, "label": "0,000001 - 2946200", "symbol": {"marker_shape": "circle", "radius": 16.9, "fill_color": "#005CE6", "stroke_color": "#FFFFFF", "stroke_width": 0.9}},
+                        ],
+                        "symbol": {"marker_shape": "circle", "radius": 3.9, "fill_color": "#005CE6", "stroke_color": "#FFFFFF", "stroke_width": 0.9},
+                    },
+                )
+            ]
+            for engine_name in ("maplibre", "leaflet"):
+                cfg = WebGISProjectConfig(title="Proportional Points", mode="standalone", engine=engine_name, layers=layers)
+                out_dir = WebGISBuilder().build(cfg, tmp / engine_name, geojson_sources={"citernes": gj})
+                app_js = (out_dir / "app.js").read_text(encoding="utf-8")
+                self.assertIn("computePointLegendMetrics", app_js)
+                self.assertIn("renderPointSvgHtml", app_js)
+                self.assertIn("renderLineSvgHtml", app_js)
+                self.assertIn("legend-heading", app_js)
+                self.assertIn("maxPointRadius", app_js)
+                self.assertIn("calcBlockPointScale", app_js)
+
 
 if __name__ == "__main__":
     unittest.main()

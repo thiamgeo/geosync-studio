@@ -32,6 +32,7 @@ from geosync_core.geonode_client import GeoNodeClient  # noqa: E402
 from geosync_core.geoserver_client import GeoServerClient  # noqa: E402
 from geosync_core.models import GeoNodeConfig, GeoServerConfig, WebGISProjectConfig  # noqa: E402
 from geosync_core.qr_generator import qr_to_svg  # noqa: E402
+from geosync_core.style_engine import StyleEngine  # noqa: E402
 from geosync_core.sync_manager import SyncManager  # noqa: E402
 from geosync_core.webgis_builder import WebGISBuilder  # noqa: E402
 from geosync_core.webgis_server import WebGISServer  # noqa: E402
@@ -704,11 +705,21 @@ class PublishToGeoNode:
                         if spec.source_type == "raster"
                         else arcgis_adapter.export_layer_to_geopackage(lyr, tmp_dir, spec.published_name)
                     )
+                    sld_to_send = spec.style_sld
+                    if sld_to_send:
+                        sld_to_send = StyleEngine().prepare_sld(
+                            raw_sld_xml=sld_to_send,
+                            published_name=spec.published_name,
+                            sld_version="1.1.0",
+                            layer_opacity=spec.opacity,
+                            standalone_sld=True,
+                        ).sld_xml
                     res = client.upload_dataset(
                         file_path=src_file,
                         title=spec.name,
-                        sld_xml=spec.style_sld,
+                        sld_xml=sld_to_send,
                         abstract=abstract,
+                        poll_timeout_s=45.0,
                     )
                     if res.status == "error":
                         arcpy.AddWarning(f"[{spec.name}] Erreur : {res.message}")

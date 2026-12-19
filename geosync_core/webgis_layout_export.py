@@ -90,8 +90,11 @@ def render_layout_export_js() -> str:
     if (st.renderer === "graduated" && st.field && Array.isArray(st.ranges)) {
       const num = Number(props[st.field]);
       if (Number.isFinite(num)) {
-        for (const rng of st.ranges) {
-          if (num >= Number(rng.lower) && num <= Number(rng.upper)) {
+        for (let rIdx = 0; rIdx < st.ranges.length; rIdx++) {
+          const rng = st.ranges[rIdx];
+          const lo = Number(rng.lower);
+          const hi = Number(rng.upper);
+          if ((rIdx === 0 ? num >= lo : num > lo) && num <= hi) {
             return Object.assign({}, defSym, rng.symbol || {});
           }
         }
@@ -258,7 +261,7 @@ def render_layout_export_js() -> str:
       }
     }
     const shape = String(sym.marker_shape || "circle").toLowerCase();
-    const r = Math.max(4, Math.min(26, Number(sym.radius || 6) * 1.45));
+    const r = Math.max(4, Math.min(36, Number(sym.radius || 6) * 1.45));
     const hasFill = sym.has_fill !== false && Number(sym.fill_opacity ?? 1.0) > 0.001;
     const hasStroke = sym.has_stroke !== false && Number(sym.stroke_opacity ?? 1.0) > 0.001 && Number(sym.stroke_width ?? 1.5) > 0;
     const fillCol = hexToRgba(sym.fill_color || "#3B82F6", Number(sym.fill_opacity ?? 1.0) * opacityScale);
@@ -418,7 +421,7 @@ def render_layout_export_js() -> str:
     ctx.restore();
   }
 
-  function drawLegendSwatch(ctx, x, y, w, h, sym, gType, imgCache) {
+  function drawLegendSwatch(ctx, x, y, w, h, sym, gType, imgCache, swatchOpts) {
     const s = sym || {};
     if (typeof s.legend_icon === "string" && imgCache.has(s.legend_icon)) {
       const img = imgCache.get(s.legend_icon);
@@ -441,7 +444,7 @@ def render_layout_export_js() -> str:
         if (op <= 0.001) continue;
         ctx.save();
         ctx.strokeStyle = hexToRgba(sl.color || "#1E3A8A", op);
-        ctx.lineWidth = Math.max(2.0, Math.min(6, Number(sl.width ?? 2.5)));
+        ctx.lineWidth = Math.max(1.4, Math.min(10, Number(sl.width ?? 2.5) * 1.25));
         ctx.lineCap = sl.cap || "round";
         ctx.lineJoin = sl.join || "round";
         if (Array.isArray(sl.dash) && sl.dash.length >= 2) {
@@ -456,7 +459,10 @@ def render_layout_export_js() -> str:
       return;
     }
     if (gType.includes("point")) {
-      drawPointMarker(ctx, x + w / 2, y + h / 2, Object.assign({}, s, { radius: 6.5 }), 1.0, imgCache);
+      const rDraw = (swatchOpts && typeof swatchOpts.drawR === "number")
+        ? swatchOpts.drawR
+        : Math.max(5, Math.min(34, Number(s.radius || 6) * 1.45));
+      drawPointMarker(ctx, x + w / 2, y + h / 2, Object.assign({}, s, { radius: rDraw / 1.45 }), 1.0, imgCache);
       return;
     }
     const isHollow = s.has_fill === false || (typeof s.fill_opacity === "number" && s.fill_opacity <= 0.001);
@@ -530,7 +536,16 @@ def render_layout_export_js() -> str:
       } else {
         rows.push({ label: String((st.symbol && st.symbol.label) || lyr.name), sym: st.symbol || {} });
       }
-      blocks.push({ title: lyr.name, isGroup: true, gType, rows });
+      const heading = String(st.heading || "").trim();
+      const showHeading = heading && heading !== lyr.name && (st.renderer === "categorized" || st.renderer === "graduated");
+      let maxPointRadius = 0;
+      if (gType.includes("point")) {
+        for (const r of rows) {
+          const rr = Number((r.sym && r.sym.radius) || 6);
+          if (Number.isFinite(rr) && rr > maxPointRadius) maxPointRadius = rr;
+        }
+      }
+      blocks.push({ title: lyr.name, heading: showHeading ? heading : "", isGroup: true, gType, maxPointRadius, rows });
     }
     return blocks;
   }
@@ -1108,21 +1123,40 @@ def render_layout_export_js() -> str:
         const startY = 510;
         const maxLegY = 1288;
         const availH = maxLegY - startY;
+        const baseSwatchW = 78;
+        const calcBlockPointScale = (b, swW) => {
+          if (!b.gType.includes("point") || !b.maxPointRadius) return 1.0;
+          const naturalMaxR = b.maxPointRadius * 1.45;
+          const capR = Math.min(swW * 0.44, 34);
+          return naturalMaxR > capR ? (capR / naturalMaxR) : 1.0;
+        };
         let neededH = 0;
         blocks.forEach((b, idx) => {
-          const rowsH = b.rows.reduce((acc, r) => acc + (r.isGradient ? 106 : 62), 0);
-          neededH += 64 + rowsH + (idx < blocks.length - 1 ? 38 : 0);
+          const ptSc = calcBlockPointScale(b, baseSwatchW);
+          const headH = b.heading ? 44 : 0;
+          const rowsH = b.rows.reduce((acc, r) => {
+            if (r.isGradient) return acc + 106;
+            if (b.gType.includes("point")) {
+              const rawR = Math.max(3.5, Number((r.sym && r.sym.radius) || 6));
+              const dR = Math.max(5.5, Math.min(34, rawR * 1.45 * ptSc));
+              return acc + Math.max(62, Math.ceil(dR * 2 + 12));
+            }
+            return acc + 62;
+          }, 0);
+          neededH += 64 + headH + rowsH + (idx < blocks.length - 1 ? 38 : 0);
         });
         const k = neededH > availH
-          ? Math.max(0.58, (availH - 12) / neededH)
+          ? Math.max(0.46, (availH - 12) / neededH)
           : (neededH < availH * 0.68 ? Math.min(1.16, (availH * 0.74) / Math.max(1, neededH)) : 1.0);
 
         const grpFont = Math.round(46 * Math.min(1.12, k));
+        const headFont = Math.round(32 * Math.min(1.08, k));
         const rowFont = Math.round(40 * Math.min(1.12, k));
         const grpStep = Math.round(64 * k);
+        const headStep = Math.round(44 * k);
         const rowStep = Math.round(62 * k);
         const grpGap = Math.round(38 * k);
-        const swatchW = Math.round(78 * Math.max(0.78, Math.min(1.12, k)));
+        const swatchW = Math.round(baseSwatchW * Math.max(0.78, Math.min(1.12, k)));
         const swatchH = Math.round(42 * Math.max(0.78, Math.min(1.12, k)));
         const titleX = 1784;
         const swatchX = titleX + 26;
@@ -1157,10 +1191,28 @@ def render_layout_export_js() -> str:
           ctx.fillText(gTitle, titleX, curY);
           curY += grpStep;
 
+          if (b.heading) {
+            ctx.fillStyle = "#475569";
+            ctx.font = "italic " + headFont + "px " + CART_FONT;
+            ctx.textAlign = "left";
+            ctx.textBaseline = "top";
+            ctx.fillText(String(b.heading), swatchX, curY);
+            curY += headStep;
+          }
+
+          const ptScale = calcBlockPointScale(b, swatchW);
+
           // Indented symbology rows underneath
           for (let rIdx = 0; rIdx < b.rows.length; rIdx++) {
             const row = b.rows[rIdx];
-            const thisStep = row.isGradient ? Math.round(106 * k) : rowStep;
+            let drawR = null;
+            if (!row.isGradient && b.gType.includes("point")) {
+              const rawR = Math.max(3.5, Number((row.sym && row.sym.radius) || 6));
+              drawR = Math.max(4.5, Math.min(34, rawR * 1.45 * ptScale * Math.min(1.0, k)));
+            }
+            const thisStep = row.isGradient
+              ? Math.round(106 * k)
+              : (drawR !== null ? Math.max(rowStep, Math.ceil(drawR * 2 + Math.round(10 * k))) : rowStep);
             if (curY + thisStep > maxLegY) {
               overflowed = true;
               omittedCount += (b.rows.length - rIdx);
@@ -1192,8 +1244,9 @@ def render_layout_export_js() -> str:
               curY += thisStep;
               continue;
             }
-            const sy = curY + Math.round((rowStep - swatchH) / 2);
-            drawLegendSwatch(ctx, swatchX, sy, swatchW, swatchH, row.sym, b.gType, imgCache);
+            const swDrawH = drawR !== null ? thisStep : swatchH;
+            const sy = drawR !== null ? curY : (curY + Math.round((thisStep - swatchH) / 2));
+            drawLegendSwatch(ctx, swatchX, sy, swatchW, swDrawH, row.sym, b.gType, imgCache, drawR !== null ? { drawR } : null);
             ctx.fillStyle = "#1E293B";
             ctx.font = rowFont + "px " + CART_FONT;
             ctx.textAlign = "left";
@@ -1202,8 +1255,8 @@ def render_layout_export_js() -> str:
             while (lbl.length > 4 && ctx.measureText(lbl).width > maxRowTextW) {
               lbl = lbl.slice(0, -2) + "…";
             }
-            ctx.fillText(lbl, textX, curY + rowStep * 0.5);
-            curY += rowStep;
+            ctx.fillText(lbl, textX, curY + thisStep * 0.5);
+            curY += thisStep;
           }
           if (!overflowed && bIdx < blocks.length - 1) {
             const sepY = Math.round(curY + grpGap * 0.5);

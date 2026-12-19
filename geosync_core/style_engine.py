@@ -397,8 +397,9 @@ class StyleEngine:
         root: ET.Element,
         svg_assets: dict[str, bytes],
         used_names: set[str],
+        standalone_sld: bool = False,
     ) -> None:
-        """Normalize QGIS WellKnownName hatches, brushes, and shapes for GeoServer SLD."""
+        """Normalize QGIS WellKnownName hatches, brushes, and shapes for GeoServer/GeoNode SLD."""
         parent_map = {child: parent for parent in root.iter() for child in parent}
         direct_aliases = {
             "slash": "shape://slash",
@@ -413,18 +414,19 @@ class StyleEngine:
             "equilateral_triangle": "triangle",
             "regular_star": "star",
         }
-        custom_shapes = {
-            "diamond",
-            "pentagon",
-            "hexagon",
-            "half_square",
-            "quarter_square",
-            "quarter_circle",
-            "semi_circle",
-            "right_half_triangle",
-            "left_half_triangle",
-            "cross_fill",
+        standalone_shapes = {
+            "diamond": ("square", 45),
+            "cross_fill": ("cross", None),
+            "pentagon": ("circle", None),
+            "hexagon": ("circle", None),
+            "semi_circle": ("circle", None),
+            "quarter_circle": ("circle", None),
+            "half_square": ("square", None),
+            "quarter_square": ("square", None),
+            "right_half_triangle": ("triangle", None),
+            "left_half_triangle": ("triangle", None),
         }
+        custom_shapes = set(standalone_shapes.keys())
 
         for graphic in list(root.iter()):
             if self._local_tag(graphic.tag) != "Graphic":
@@ -483,6 +485,10 @@ class StyleEngine:
                 continue
 
             if wkn.startswith("brush://dense"):
+                if standalone_sld:
+                    wkn_elem.text = "shape://dot"
+                    self._scale_graphic_size(graphic, 1.0, default_size=8.0)
+                    continue
                 try:
                     lvl = int(wkn.replace("brush://dense", ""))
                 except ValueError:
@@ -495,6 +501,16 @@ class StyleEngine:
                 continue
 
             if wkn in custom_shapes:
+                if standalone_sld:
+                    mapped_wkn, rot_deg = standalone_shapes[wkn]
+                    wkn_elem.text = mapped_wkn
+                    if rot_deg is not None:
+                        existing_rot, _ = self._extract_rotation_deg(graphic)
+                        if existing_rot is None:
+                            ns = graphic.tag.split("}", 1)[0][1:] if "}" in graphic.tag else _NS_SE
+                            rot_el = ET.SubElement(graphic, f"{{{ns}}}Rotation" if ns else "Rotation")
+                            rot_el.text = str(rot_deg)
+                    continue
                 fill_hex, fill_op, stroke_hex, stroke_w, stroke_op = self._extract_mark_paint(mark_elem)
                 svg_txt = self._build_shape_marker_svg(
                     wkn, fill_hex, fill_op, stroke_hex, stroke_w, stroke_op
@@ -503,23 +519,77 @@ class StyleEngine:
                     graphic, mark_elem, wkn, svg_txt, svg_assets, used_names, default_size=12.0
                 )
 
+    def _replace_external_svg_with_mark(self, graphic: ET.Element, eg: ET.Element, params: dict[str, str]) -> None:
+        """Replace an ExternalGraphic SVG reference with a standalone SLD <Mark>."""
+        ns = graphic.tag.split("}", 1)[0][1:] if "}" in graphic.tag else _NS_SE
+        p_tag = f"{{{ns}}}SvgParameter" if ns == _NS_SE else f"{{{ns}}}CssParameter"
+        children = list(graphic)
+        insert_pos = children.index(eg) if eg in children else len(children)
+        graphic.remove(eg)
+
+        mark = ET.Element(f"{{{ns}}}Mark" if ns else "Mark")
+        wkn = ET.SubElement(mark, f"{{{ns}}}WellKnownName" if ns else "WellKnownName")
+        wkn.text = "circle"
+        fill_col = params.get("fill") or "#3B82F6"
+        if re.fullmatch(r"#[0-9a-fA-F]{6}", fill_col):
+            fill_el = ET.SubElement(mark, f"{{{ns}}}Fill" if ns else "Fill")
+            fp = ET.SubElement(fill_el, p_tag, {"name": "fill"})
+            fp.text = fill_col
+            if params.get("fill-opacity"):
+                fop = ET.SubElement(fill_el, p_tag, {"name": "fill-opacity"})
+                fop.text = str(params["fill-opacity"])
+        out_col = params.get("outline")
+        if out_col and re.fullmatch(r"#[0-9a-fA-F]{6}", out_col):
+            st_el = ET.SubElement(mark, f"{{{ns}}}Stroke" if ns else "Stroke")
+            sp = ET.SubElement(st_el, p_tag, {"name": "stroke"})
+            sp.text = out_col
+            sw = ET.SubElement(st_el, p_tag, {"name": "stroke-width"})
+            sw.text = str(params.get("outline-width") or "1")
+        graphic.insert(insert_pos, mark)
+        self._scale_graphic_size(graphic, 1.0, default_size=10.0)
+
     def _sanitize_sld_strokes(self, root: ET.Element) -> None:
-        """Normalize stroke-dasharray values (GeoServer rejects commas and <=0 segments)."""
+        """Normalize stroke-dasharray/stroke-width and drop empty Rules lacking symbolizers."""
         for elem in root.iter():
-            if self._local_tag(elem.tag) not in ("SvgParameter", "CssParameter"):
+            tag = self._local_tag(elem.tag)
+            if tag in ("SvgParameter", "CssParameter"):
+                pname = elem.attrib.get("name")
+                if pname == "stroke-dasharray" and elem.text:
+                    tokens = [t.strip() for t in elem.text.replace(",", " ").split() if t.strip()]
+                    cleaned: list[str] = []
+                    for tok in tokens:
+                        try:
+                            val = float(tok)
+                            cleaned.append(f"{round(max(0.5, val), 3):g}")
+                        except ValueError:
+                            cleaned.append("2")
+                    if cleaned:
+                        elem.text = " ".join(cleaned)
+                elif pname == "stroke-width" and elem.text:
+                    try:
+                        val = float(elem.text.strip())
+                        if val < 0.5:
+                            elem.text = "0.5"
+                    except ValueError as exc:
+                        _logger.debug("Skipping non-numeric stroke-width '%s': %s", elem.text, exc)
+
+        # Remove empty <Stroke> elements that have no parameters and remove <Rule> lacking symbolizers
+        for parent in root.iter():
+            for child in list(parent):
+                if self._local_tag(child.tag) == "Stroke" and len(list(child)) == 0:
+                    parent.remove(child)
+        for parent in root.iter():
+            if self._local_tag(parent.tag) != "FeatureTypeStyle":
                 continue
-            if elem.attrib.get("name") != "stroke-dasharray" or not elem.text:
-                continue
-            tokens = [t.strip() for t in elem.text.replace(",", " ").split() if t.strip()]
-            cleaned: list[str] = []
-            for tok in tokens:
-                try:
-                    val = float(tok)
-                    cleaned.append(f"{round(max(0.5, val), 3):g}")
-                except ValueError:
-                    cleaned.append("2")
-            if cleaned:
-                elem.text = " ".join(cleaned)
+            for child in list(parent):
+                if self._local_tag(child.tag) != "Rule":
+                    continue
+                has_sym = any(
+                    self._local_tag(sub.tag).endswith("Symbolizer")
+                    for sub in child.iter()
+                )
+                if not has_sym:
+                    parent.remove(child)
 
     def _align_property_names(self, root: ET.Element, attribute_names: list[str]) -> list[str]:
         """Rewrite SLD PropertyName values to the exact column names published in GeoServer.
@@ -565,6 +635,7 @@ class StyleEngine:
         layer_opacity: float = 1.0,
         svg_search_paths: list[str] | None = None,
         layer_attributes: list[str] | None = None,
+        standalone_sld: bool = False,
     ) -> PreparedStyle:
         """Normalize SLD XML, embed local parametric SVGs, apply opacity, and compute hash."""
         style_name = f"{sanitize_identifier(published_name)}_style"
@@ -638,6 +709,13 @@ class StyleEngine:
                     continue
 
                 path_part, params = self._parse_svg_href(href)
+                if standalone_sld:
+                    if not embedded_one:
+                        self._replace_external_svg_with_mark(parent_elem, eg, params)
+                        embedded_one = True
+                    else:
+                        parent_elem.remove(eg)
+                    continue
                 svg_file = self._resolve_svg_file(path_part, svg_search_paths)
                 if svg_file is None:
                     warnings.append(f"Icône SVG introuvable localement : {path_part}")
@@ -656,8 +734,8 @@ class StyleEngine:
                 except OSError as exc:
                     warnings.append(f"Lecture SVG impossible ({svg_file}) : {exc}")
 
-        # Normalize QGIS WellKnownName hatches, brushes & custom shapes for GeoServer SLD
-        self._normalize_geoserver_marks(root, svg_assets, used_names)
+        # Normalize QGIS WellKnownName hatches, brushes & custom shapes for GeoServer/GeoNode SLD
+        self._normalize_geoserver_marks(root, svg_assets, used_names, standalone_sld=standalone_sld)
         self._sanitize_sld_strokes(root)
         if layer_attributes:
             warnings.extend(self._align_property_names(root, list(layer_attributes)))
@@ -691,6 +769,67 @@ class StyleEngine:
             has_labels=has_labels,
             warnings=warnings,
         )
+
+    def align_sld_for_dataset(
+        self,
+        sld_xml: str,
+        dataset_name: str = "",
+        attribute_names: list[str] | None = None,
+        standalone_sld: bool = False,
+    ) -> str:
+        """Align NamedLayer Name, PropertyName casing/accents, and SVG marks for a target dataset."""
+        if not sld_xml or not sld_xml.strip():
+            return sld_xml
+        try:
+            upper_head = sld_xml[:2048].upper()
+            if "<!DOCTYPE" in upper_head or "<!ENTITY" in upper_head:
+                return sld_xml
+            root = ET.fromstring(sld_xml)  # nosec B314
+        except ET.ParseError:
+            return sld_xml
+
+        if dataset_name:
+            for named_layer in root.iter():
+                if self._local_tag(named_layer.tag) == "NamedLayer":
+                    for child in named_layer:
+                        if self._local_tag(child.tag) == "Name":
+                            child.text = dataset_name.strip()
+                            break
+
+        if standalone_sld:
+            xlink_href_attr = f"{{{_NS_XLINK}}}href"
+            for parent_elem in root.iter():
+                if self._local_tag(parent_elem.tag) != "Graphic":
+                    continue
+                ext_graphics = [
+                    ch for ch in list(parent_elem) if self._local_tag(ch.tag) == "ExternalGraphic"
+                ]
+                replaced = False
+                for eg in ext_graphics:
+                    online = next(
+                        (c for c in eg if self._local_tag(c.tag) == "OnlineResource"),
+                        None,
+                    )
+                    href = ""
+                    if online is not None:
+                        href = online.attrib.get(xlink_href_attr) or online.attrib.get("href") or ""
+                    if ".svg" in href.lower() or href.lower().startswith("file:") or (href and "://" not in href):
+                        if not replaced:
+                            _, params = self._parse_svg_href(href)
+                            self._replace_external_svg_with_mark(parent_elem, eg, params)
+                            replaced = True
+                        else:
+                            parent_elem.remove(eg)
+            self._normalize_geoserver_marks(root, {}, set(), standalone_sld=True)
+
+        self._sanitize_sld_strokes(root)
+        if attribute_names:
+            self._align_property_names(root, list(attribute_names))
+
+        out_xml = ET.tostring(root, encoding="unicode")
+        if not out_xml.lstrip().startswith("<?xml"):
+            out_xml = '<?xml version="1.0" encoding="UTF-8"?>\n' + out_xml
+        return out_xml
 
     @staticmethod
     def build_style_zip(

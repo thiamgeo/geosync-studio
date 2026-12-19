@@ -423,6 +423,53 @@ class TestArcGISAdapter(unittest.TestCase):
         self.assertEqual(style["min_label"], "0,00230616")
         self.assertEqual(style["max_label"], "16,5732")
 
+    def test_graduated_heading_non_overlapping_sld_and_raster_sld(self) -> None:
+        cb_cim = SimpleNamespace(
+            renderer=CIMClassBreaksRenderer(
+                field="S_Volume",
+                heading="S_Volume",
+                minimumBreak=0.0,
+                breaks=[
+                    SimpleNamespace(
+                        upperBound=0.0,
+                        label="0,000000",
+                        symbol=SimpleNamespace(
+                            symbol=CIMPolygonSymbol(symbolLayers=[CIMSolidFill(enable=True, color=_rgb(0, 92, 230, 100))])
+                        ),
+                    ),
+                    SimpleNamespace(
+                        upperBound=910233.0,
+                        label="0,000001 - 910233,000000",
+                        symbol=SimpleNamespace(
+                            symbol=CIMPolygonSymbol(symbolLayers=[CIMSolidFill(enable=True, color=_rgb(0, 92, 230, 100))])
+                        ),
+                    ),
+                ],
+                defaultSymbol=SimpleNamespace(
+                    symbol=CIMPolygonSymbol(symbolLayers=[CIMSolidFill(enable=True, color=_rgb(130, 130, 130, 100))])
+                ),
+            ),
+            labelVisibility=False,
+        )
+        st = arcgis_adapter.extract_layer_style_from_cim(cb_cim, "polygon")
+        self.assertEqual(st["heading"], "S_Volume")
+        sld_xml = arcgis_adapter.style_dict_to_sld(st, "citernes", "polygon")
+        ET.fromstring(sld_xml)
+        self.assertIn("<ogc:PropertyIsGreaterThan>", sld_xml)
+        self.assertIn("<ogc:PropertyIsLessThanOrEqualTo>", sld_xml)
+        self.assertIn("<se:ElseFilter/>", sld_xml)
+        self.assertIn("<se:Description><se:Title>", sld_xml)
+
+        uv_ras_sld = arcgis_adapter.raster_colorizer_to_sld(
+            {"kind": "unique", "value_map": {"1": (189, 190, 190, 255), "2": (255, 97, 27, 255)}, "classes": [{"label": "1", "color": "#BDBEBE"}, {"label": "2", "color": "#FF611B"}]},
+            "zi_citernes",
+            opacity=0.85,
+        )
+        ET.fromstring(uv_ras_sld)
+        self.assertIn("<se:RasterSymbolizer>", uv_ras_sld)
+        self.assertIn('type="values"', uv_ras_sld)
+        self.assertIn("<se:Opacity>0.85</se:Opacity>", uv_ras_sld)
+
 
 if __name__ == "__main__":
     unittest.main()

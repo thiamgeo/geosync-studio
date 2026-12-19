@@ -330,8 +330,11 @@ def render_leaflet_js() -> str:
     if (st.renderer === "graduated" && st.field && Array.isArray(st.ranges)) {
       const num = Number(props[st.field]);
       if (Number.isFinite(num)) {
-        for (const rng of st.ranges) {
-          if (num >= Number(rng.lower) && num <= Number(rng.upper)) {
+        for (let rIdx = 0; rIdx < st.ranges.length; rIdx++) {
+          const rng = st.ranges[rIdx];
+          const lo = Number(rng.lower);
+          const hi = Number(rng.upper);
+          if ((rIdx === 0 ? num >= lo : num > lo) && num <= hi) {
             return Object.assign({}, defSym, rng.symbol || {});
           }
         }
@@ -728,6 +731,52 @@ def render_leaflet_js() -> str:
               iconUrl: sym.marker_icon,
               iconSize: [rad, rad],
               iconAnchor: [rad / 2, rad / 2]
+            })
+          });
+        }
+        const shape = String(sym.marker_shape || "circle").toLowerCase();
+        if (shape !== "circle") {
+          const r = Math.max(4, Math.min(28, Number(sym.radius || 6)));
+          const sw = (sym.has_stroke === false || Number(sym.stroke_opacity ?? 1) <= 0.001 || Number(sym.stroke_width ?? 1.2) <= 0)
+            ? 0
+            : Math.max(0.8, Math.min(4, Number(sym.stroke_width ?? 1.2)));
+          const dim = Math.ceil((r + sw + 2) * 2);
+          const cx = dim / 2;
+          const cy = dim / 2;
+          const hasFill = sym.has_fill !== false && Number(sym.fill_opacity ?? 1) > 0.001 && shape !== "cross" && shape !== "x";
+          const fillAttr = hasFill ? ('fill="' + escapeHtml(sym.fill_color || "#3B82F6") + '" fill-opacity="' + (Math.max(0, Math.min(1, Number(sym.fill_opacity ?? 1))) * layerOp).toFixed(2) + '"') : 'fill="none"';
+          const effSw = (shape === "cross" || shape === "x") ? Math.max(1.8, sw || 1.8) : sw;
+          const strokeAttr = effSw > 0
+            ? ('stroke="' + escapeHtml(sym.stroke_color || "#FFFFFF") + '" stroke-width="' + effSw.toFixed(2) + '" stroke-opacity="' + (Math.max(0, Math.min(1, Number(sym.stroke_opacity ?? 1))) * layerOp).toFixed(2) + '" stroke-linejoin="round" stroke-linecap="round"')
+            : 'stroke="none"';
+          let svgShape = "";
+          if (shape === "square") {
+            svgShape = '<rect x="' + (cx - r).toFixed(1) + '" y="' + (cy - r).toFixed(1) + '" width="' + (r * 2).toFixed(1) + '" height="' + (r * 2).toFixed(1) + '" ' + fillAttr + ' ' + strokeAttr + '/>';
+          } else if (shape === "diamond") {
+            svgShape = '<polygon points="' + cx.toFixed(1) + ',' + (cy - r).toFixed(1) + ' ' + (cx + r).toFixed(1) + ',' + cy.toFixed(1) + ' ' + cx.toFixed(1) + ',' + (cy + r).toFixed(1) + ' ' + (cx - r).toFixed(1) + ',' + cy.toFixed(1) + '" ' + fillAttr + ' ' + strokeAttr + '/>';
+          } else if (shape === "triangle") {
+            svgShape = '<polygon points="' + cx.toFixed(1) + ',' + (cy - r).toFixed(1) + ' ' + (cx + r * 0.92).toFixed(1) + ',' + (cy + r * 0.82).toFixed(1) + ' ' + (cx - r * 0.92).toFixed(1) + ',' + (cy + r * 0.82).toFixed(1) + '" ' + fillAttr + ' ' + strokeAttr + '/>';
+          } else if (shape === "star") {
+            const pts = [];
+            for (let i = 0; i < 10; i++) {
+              const rad = i % 2 === 0 ? r : r * 0.45;
+              const a = -Math.PI / 2 + (i * Math.PI) / 5;
+              pts.push((cx + Math.cos(a) * rad).toFixed(1) + "," + (cy + Math.sin(a) * rad).toFixed(1));
+            }
+            svgShape = '<polygon points="' + pts.join(" ") + '" ' + fillAttr + ' ' + strokeAttr + '/>';
+          } else if (shape === "cross") {
+            svgShape = '<path d="M' + (cx - r).toFixed(1) + ',' + cy.toFixed(1) + ' H' + (cx + r).toFixed(1) + ' M' + cx.toFixed(1) + ',' + (cy - r).toFixed(1) + ' V' + (cy + r).toFixed(1) + '" fill="none" ' + strokeAttr + '/>';
+          } else if (shape === "x") {
+            const d = r * 0.78;
+            svgShape = '<path d="M' + (cx - d).toFixed(1) + ',' + (cy - d).toFixed(1) + ' L' + (cx + d).toFixed(1) + ',' + (cy + d).toFixed(1) + ' M' + (cx + d).toFixed(1) + ',' + (cy - d).toFixed(1) + ' L' + (cx - d).toFixed(1) + ',' + (cy + d).toFixed(1) + '" fill="none" ' + strokeAttr + '/>';
+          }
+          return L.marker(latlng, {
+            pane: paneName,
+            icon: L.divIcon({
+              className: "geosync-svg-marker",
+              html: '<svg width="' + dim + '" height="' + dim + '" viewBox="0 0 ' + dim + ' ' + dim + '">' + svgShape + '</svg>',
+              iconSize: [dim, dim],
+              iconAnchor: [dim / 2, dim / 2]
             })
           });
         }
@@ -1207,19 +1256,100 @@ def render_leaflet_js() -> str:
     const swatchClass = gType.includes("point") ? "point" : gType.includes("line") ? "line" : "polygon";
     const activeSet = activeCategoryFilters.get(layer.published_name);
 
+    function computePointLegendMetrics(symList) {
+      let maxR = 0;
+      for (const itemSym of symList) {
+        const rr = Number((itemSym && itemSym.radius) || 6);
+        if (Number.isFinite(rr) && rr > maxR) maxR = rr;
+      }
+      if (maxR <= 0) maxR = 6;
+      const scale = maxR > 14 ? (14 / maxR) : (maxR < 5 ? (5 / maxR) : 1);
+      const slotW = Math.max(24, Math.min(36, Math.ceil(maxR * scale * 2 + 6)));
+      return { scale, slotW };
+    }
+
+    function renderPointSvgHtml(s, metrics) {
+      const scale = (metrics && metrics.scale) || 1;
+      const slotW = (metrics && metrics.slotW) || 26;
+      const rawR = Math.max(2.5, Number(s.radius || 6));
+      const r = Math.max(3.2, Math.min(15, rawR * scale));
+      const sw = (s.has_stroke === false || Number(s.stroke_opacity ?? 1) <= 0.001 || Number(s.stroke_width ?? 1.2) <= 0)
+        ? 0
+        : Math.max(0.8, Math.min(2.6, Number(s.stroke_width ?? 1.2)));
+      const slotH = Math.max(16, Math.ceil(r * 2 + sw * 2 + 2));
+      const cx = slotW / 2;
+      const cy = slotH / 2;
+      const shape = String(s.marker_shape || "circle").toLowerCase();
+      const hasFill = s.has_fill !== false && Number(s.fill_opacity ?? 1) > 0.001 && shape !== "cross" && shape !== "x";
+      const fillAttr = hasFill ? ('fill="' + escapeHtml(s.fill_color || "#3B82F6") + '" fill-opacity="' + Math.max(0, Math.min(1, Number(s.fill_opacity ?? 1))).toFixed(2) + '"') : 'fill="none"';
+      const effSw = (shape === "cross" || shape === "x") ? Math.max(1.6, sw || 1.6) : sw;
+      const strokeAttr = effSw > 0
+        ? ('stroke="' + escapeHtml(s.stroke_color || "#0F172A") + '" stroke-width="' + effSw.toFixed(2) + '" stroke-opacity="' + Math.max(0, Math.min(1, Number(s.stroke_opacity ?? 1))).toFixed(2) + '" stroke-linejoin="round" stroke-linecap="round"')
+        : 'stroke="none"';
+      let body = "";
+      if (shape === "square") {
+        body = '<rect x="' + (cx - r).toFixed(1) + '" y="' + (cy - r).toFixed(1) + '" width="' + (r * 2).toFixed(1) + '" height="' + (r * 2).toFixed(1) + '" ' + fillAttr + ' ' + strokeAttr + '/>';
+      } else if (shape === "diamond") {
+        body = '<polygon points="' + cx.toFixed(1) + ',' + (cy - r).toFixed(1) + ' ' + (cx + r).toFixed(1) + ',' + cy.toFixed(1) + ' ' + cx.toFixed(1) + ',' + (cy + r).toFixed(1) + ' ' + (cx - r).toFixed(1) + ',' + cy.toFixed(1) + '" ' + fillAttr + ' ' + strokeAttr + '/>';
+      } else if (shape === "triangle") {
+        body = '<polygon points="' + cx.toFixed(1) + ',' + (cy - r).toFixed(1) + ' ' + (cx + r * 0.92).toFixed(1) + ',' + (cy + r * 0.82).toFixed(1) + ' ' + (cx - r * 0.92).toFixed(1) + ',' + (cy + r * 0.82).toFixed(1) + '" ' + fillAttr + ' ' + strokeAttr + '/>';
+      } else if (shape === "star") {
+        const pts = [];
+        for (let i = 0; i < 10; i++) {
+          const rad = i % 2 === 0 ? r : r * 0.45;
+          const a = -Math.PI / 2 + (i * Math.PI) / 5;
+          pts.push((cx + Math.cos(a) * rad).toFixed(1) + "," + (cy + Math.sin(a) * rad).toFixed(1));
+        }
+        body = '<polygon points="' + pts.join(" ") + '" ' + fillAttr + ' ' + strokeAttr + '/>';
+      } else if (shape === "cross") {
+        body = '<path d="M' + (cx - r).toFixed(1) + ',' + cy.toFixed(1) + ' H' + (cx + r).toFixed(1) + ' M' + cx.toFixed(1) + ',' + (cy - r).toFixed(1) + ' V' + (cy + r).toFixed(1) + '" fill="none" ' + strokeAttr + '/>';
+      } else if (shape === "x") {
+        const d = r * 0.78;
+        body = '<path d="M' + (cx - d).toFixed(1) + ',' + (cy - d).toFixed(1) + ' L' + (cx + d).toFixed(1) + ',' + (cy + d).toFixed(1) + ' M' + (cx + d).toFixed(1) + ',' + (cy - d).toFixed(1) + ' L' + (cx - d).toFixed(1) + ',' + (cy + d).toFixed(1) + '" fill="none" ' + strokeAttr + '/>';
+      } else {
+        body = '<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="' + r.toFixed(1) + '" ' + fillAttr + ' ' + strokeAttr + '/>';
+      }
+      return '<span class="legend-svg-slot" style="width:' + slotW + 'px;"><svg width="' + slotW + '" height="' + slotH + '" viewBox="0 0 ' + slotW + ' ' + slotH + '" aria-hidden="true">' + body + '</svg></span>';
+    }
+
+    function renderLineSvgHtml(s) {
+      const passes = Array.isArray(s.stroke_layers) && s.stroke_layers.length
+        ? s.stroke_layers
+        : [{ color: s.stroke_color || "#1E3A8A", width: s.stroke_width ?? 2, opacity: s.stroke_opacity ?? 1, dash: s.line_dash, cap: s.line_cap }];
+      const segs = passes.map((sl) => {
+        const op = Math.max(0, Math.min(1, Number(sl.opacity ?? 1)));
+        if (op <= 0.001) return "";
+        const sw = Math.max(1.2, Math.min(8, Number(sl.width ?? 2)));
+        const dashAttr = Array.isArray(sl.dash) && sl.dash.length >= 2
+          ? (' stroke-dasharray="' + sl.dash.map((v) => Math.max(1.5, Number(v) * 2)).join(" ") + '"')
+          : "";
+        return '<line x1="1" y1="7" x2="25" y2="7" stroke="' + escapeHtml(sl.color || "#1E3A8A") + '" stroke-width="' + sw.toFixed(1) + '" stroke-opacity="' + op.toFixed(2) + '" stroke-linecap="' + escapeHtml(sl.cap || "round") + '"' + dashAttr + '/>';
+      }).join("");
+      return '<span class="legend-svg-slot" style="width:26px;"><svg width="26" height="14" viewBox="0 0 26 14" aria-hidden="true">' + segs + '</svg></span>';
+    }
+
+    const layerSyms = [];
+    if (st.renderer === "categorized" && Array.isArray(st.categories)) {
+      for (const c of st.categories) layerSyms.push(c.symbol || st.symbol || {});
+    } else if (st.renderer === "graduated" && Array.isArray(st.ranges)) {
+      for (const r of st.ranges) layerSyms.push(r.symbol || st.symbol || {});
+    } else if (st.renderer === "rule_based" && Array.isArray(st.rules)) {
+      for (const r of st.rules) layerSyms.push(r.symbol || st.symbol || {});
+    } else {
+      layerSyms.push(st.symbol || {});
+    }
+    const pointMetrics = gType.includes("point") ? computePointLegendMetrics(layerSyms) : null;
+
     function renderSwatchHtml(sym) {
       const s = sym || {};
       if (typeof s.legend_icon === "string" && s.legend_icon.startsWith("data:image/png;base64,")) {
         return '<img class="legend-symbol-img" src="' + escapeHtml(s.legend_icon) + '" alt="" />';
       }
       if (gType.includes("line")) {
-        const sc = s.stroke_color || "#1E3A8A";
-        const sw = Math.max(2, Math.min(5, Math.round(typeof s.stroke_width === "number" ? s.stroke_width : 2)));
-        const isDashed = Array.isArray(s.line_dash) && s.line_dash.length >= 2;
-        const css = isDashed
-          ? "background:transparent;height:0;border-top:" + sw + "px dashed " + sc + ";"
-          : "background:" + sc + ";height:" + sw + "px;border:none;";
-        return '<span class="legend-swatch line" style="' + css + '"></span>';
+        return renderLineSvgHtml(s);
+      }
+      if (gType.includes("point")) {
+        return renderPointSvgHtml(s, pointMetrics);
       }
       const isHollow = s.has_fill === false || (typeof s.fill_opacity === "number" && s.fill_opacity <= 0.001);
       const isNoStroke = s.has_stroke === false || (typeof s.stroke_opacity === "number" && s.stroke_opacity <= 0.001) || (typeof s.stroke_width === "number" && s.stroke_width <= 0);
@@ -1238,6 +1368,10 @@ def render_leaflet_js() -> str:
     }
 
     const items = [];
+    const headingTxt = String(st.heading || "").trim();
+    const headingHtml = (headingTxt && headingTxt !== layer.name && (st.renderer === "categorized" || st.renderer === "graduated"))
+      ? '<div class="legend-heading">' + escapeHtml(headingTxt) + "</div>"
+      : "";
     if (st.renderer === "categorized" && Array.isArray(st.categories)) {
       for (const cat of st.categories) {
         const keyStr = String(cat.value ?? "");
@@ -1303,11 +1437,11 @@ def render_leaflet_js() -> str:
       return (
         '<div class="legend-wrap">' +
         '<div class="legend-bar-head"><button type="button" class="legend-toggle-btn" data-count="' + items.length + '">Légende (' + items.length + ') ▾</button>' + resetBtn + "</div>" +
-        '<div class="legend-box hidden">' + items.join("") + "</div>" +
+        '<div class="legend-box hidden">' + headingHtml + items.join("") + "</div>" +
         "</div>"
       );
     }
-    return '<div class="legend-box">' + (resetBtn ? '<div class="legend-bar-head">' + resetBtn + "</div>" : "") + items.join("") + "</div>";
+    return '<div class="legend-box">' + (resetBtn ? '<div class="legend-bar-head">' + resetBtn + "</div>" : "") + headingHtml + items.join("") + "</div>";
   }
 
   function applyMapTheme(themeName) {

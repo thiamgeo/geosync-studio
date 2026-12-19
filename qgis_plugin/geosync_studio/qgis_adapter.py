@@ -639,6 +639,23 @@ def _make_simple_fallback_symbol_layer(symbol, geom_type: int, source_sl=None):
             sl.setUseCustomDashPattern(True)
         return sl
     sl = QgsSimpleFillSymbolLayer()
+    if source_sl is not None:
+        try:
+            props = source_sl.properties() if hasattr(source_sl, "properties") else {}
+            ltype = str(source_sl.layerType() if hasattr(source_sl, "layerType") else "")
+            brush_style = str(props.get("style", "solid") or "solid").strip().lower()
+            is_hollow = ltype == "SimpleLine" or brush_style == "no"
+            if is_hollow:
+                sl.setBrushStyle(Qt.BrushStyle.NoBrush if hasattr(Qt, "BrushStyle") else Qt.NoBrush)
+                out_col = col
+                if out_col is not None and out_col.isValid():
+                    sl.setStrokeColor(out_col)
+                sl.setStrokeWidth(max(0.2, width_val))
+                if dash_pattern:
+                    sl.setStrokeStyle(Qt.PenStyle.DashLine if hasattr(Qt, "PenStyle") else Qt.DashLine)
+                return sl
+        except Exception as exc:
+            _logger.debug("Polygon fallback hollow detection skipped: %s", exc)
     if col is not None and col.isValid():
         sl.setColor(col)
     return sl
@@ -743,6 +760,31 @@ def _fallback_export_sld(layer: QgsVectorLayer, tmp_path: str, force_simple: boo
         return False
 
 
+def _sld_has_empty_or_missing_symbolizers(xml_text: str) -> bool:
+    """Return True if an exported SLD lacks symbolizers or has an empty Rule."""
+    import xml.etree.ElementTree as ET  # nosec B405
+
+    if not xml_text or not xml_text.strip():
+        return True
+    try:
+        root = ET.fromstring(xml_text)  # nosec B314
+    except ET.ParseError:
+        return True
+
+    def _lt(tag: str) -> str:
+        return tag.split("}", 1)[-1] if "}" in tag else tag
+
+    total_sym = sum(1 for el in root.iter() if _lt(el.tag).endswith("Symbolizer"))
+    if total_sym == 0:
+        return True
+    for rule in root.iter():
+        if _lt(rule.tag) != "Rule":
+            continue
+        if not any(_lt(sub.tag).endswith("Symbolizer") for sub in rule.iter()):
+            return True
+    return False
+
+
 def export_layer_sld(layer_id: str) -> tuple[str, str]:
     """Export a QGIS layer's symbology/labels as SLD XML and detect version."""
     layer = QgsProject.instance().mapLayer(layer_id)
@@ -753,16 +795,31 @@ def export_layer_sld(layer_id: str) -> tuple[str, str]:
     os.close(fd)
     try:
         _err_msg, ok = layer.saveSldStyle(tmp_path)
-        if (not ok or not os.path.isfile(tmp_path) or os.path.getsize(tmp_path) == 0) and isinstance(
-            layer, QgsVectorLayer
-        ):
-            ok = _fallback_export_sld(layer, tmp_path, force_simple=False)
-            if not ok:
-                ok = _fallback_export_sld(layer, tmp_path, force_simple=True)
-        if not ok or not os.path.isfile(tmp_path):
+        xml = ""
+        if ok and os.path.isfile(tmp_path) and os.path.getsize(tmp_path) > 0:
+            with open(tmp_path, "r", encoding="utf-8", errors="replace") as fh:
+                xml = fh.read()
+        needs_fallback = (
+            not ok
+            or not xml
+            or (isinstance(layer, QgsVectorLayer) and _sld_has_empty_or_missing_symbolizers(xml))
+        )
+        if needs_fallback and isinstance(layer, QgsVectorLayer):
+            fb_ok = _fallback_export_sld(layer, tmp_path, force_simple=False)
+            fb_xml = ""
+            if fb_ok and os.path.isfile(tmp_path) and os.path.getsize(tmp_path) > 0:
+                with open(tmp_path, "r", encoding="utf-8", errors="replace") as fh:
+                    fb_xml = fh.read()
+            if not fb_ok or _sld_has_empty_or_missing_symbolizers(fb_xml):
+                fb_ok = _fallback_export_sld(layer, tmp_path, force_simple=True)
+                if fb_ok and os.path.isfile(tmp_path) and os.path.getsize(tmp_path) > 0:
+                    with open(tmp_path, "r", encoding="utf-8", errors="replace") as fh:
+                        fb_xml = fh.read()
+            if fb_xml and not _sld_has_empty_or_missing_symbolizers(fb_xml):
+                xml = fb_xml
+                ok = True
+        if not ok or not xml:
             return "", "1.1.0"
-        with open(tmp_path, "r", encoding="utf-8", errors="replace") as fh:
-            xml = fh.read()
         sld_version = "1.1.0" if ('version="1.1.0"' in xml or "http://www.opengis.net/se" in xml) else "1.0.0"
         return xml, sld_version
     finally:

@@ -290,9 +290,30 @@ def extract_cim_symbol_dict(cim_sym: Any, geom_kind: str = "polygon") -> dict[st
                 if geom_obj is not None and len(getattr(geom_obj, "rings", None) or []) > 0:
                     ring_pts = geom_obj.rings[0]
                     if len(ring_pts) == 5:
-                        marker_shape = "square"
+                        try:
+                            xs = [float(p[0]) for p in ring_pts]
+                            ys = [float(p[1]) for p in ring_pts]
+                            span_x = max(1e-9, max(xs) - min(xs))
+                            span_y = max(1e-9, max(ys) - min(ys))
+                            dx = abs(float(ring_pts[1][0]) - float(ring_pts[0][0])) / span_x
+                            dy = abs(float(ring_pts[1][1]) - float(ring_pts[0][1])) / span_y
+                            marker_shape = "diamond" if (dx > 0.15 and dy > 0.15) else "square"
+                        except (TypeError, ValueError, IndexError):
+                            marker_shape = "square"
                     elif len(ring_pts) == 4:
                         marker_shape = "triangle"
+                    elif len(ring_pts) == 11:
+                        marker_shape = "star"
+            elif "CharacterMarker" in sl_type and getattr(sl, "symbol", None) is not None:
+                sub = extract_cim_symbol_dict(sl.symbol, "polygon")
+                if sub.get("has_fill"):
+                    marker_fill = sub.get("fill_color", _BASE_DEFAULT_FILL)
+                    marker_fill_op = float(sub.get("fill_opacity", 1.0))
+                if sub.get("has_stroke"):
+                    marker_stroke = sub.get("stroke_color", "#FFFFFF")
+                    marker_stroke_w = float(sub.get("stroke_width", 1.2))
+                    marker_stroke_op = float(sub.get("stroke_opacity", 1.0))
+                marker_shape = "circle"
             else:
                 col_obj = getattr(sl, "color", None)
                 if col_obj is not None:
@@ -440,7 +461,8 @@ def extract_layer_style_from_cim(cim_layer: Any, geom_kind: str = "polygon") -> 
                         }
                     )
         if field_name and categories:
-            return {
+            heading_val = str(getattr(renderer, "heading", "") or "").strip()
+            out_cat: dict[str, Any] = {
                 "renderer": "categorized",
                 "field": field_name,
                 "categories": categories,
@@ -448,6 +470,9 @@ def extract_layer_style_from_cim(cim_layer: Any, geom_kind: str = "polygon") -> 
                 "symbol": categories[0]["symbol"],
                 "labels": labels,
             }
+            if heading_val:
+                out_cat["heading"] = heading_val
+            return out_cat
 
     if "ClassBreaks" in r_type:
         field_name = str(getattr(renderer, "field", "") or "")
@@ -470,7 +495,8 @@ def extract_layer_style_from_cim(cim_layer: Any, geom_kind: str = "polygon") -> 
             )
             prev_lo = hi
         if field_name and ranges:
-            return {
+            heading_val = str(getattr(renderer, "heading", "") or "").strip()
+            out_grad: dict[str, Any] = {
                 "renderer": "graduated",
                 "field": field_name,
                 "ranges": ranges,
@@ -478,6 +504,9 @@ def extract_layer_style_from_cim(cim_layer: Any, geom_kind: str = "polygon") -> 
                 "symbol": ranges[0]["symbol"],
                 "labels": labels,
             }
+            if heading_val:
+                out_grad["heading"] = heading_val
+            return out_grad
 
     sym = extract_cim_symbol_dict(getattr(renderer, "symbol", None), geom_kind)
     r_lbl = str(getattr(renderer, "label", "") or "").strip()
@@ -503,6 +532,17 @@ def _xe(val: Any) -> str:
     return html.escape(str(val), quote=True)
 
 
+_SLD_HATCH_ALIAS = {
+    "horizontal": "shape://horline",
+    "vertical": "shape://vertline",
+    "b_diagonal": "shape://slash",
+    "f_diagonal": "shape://backslash",
+    "cross": "shape://plus",
+    "diagonal_x": "shape://times",
+    "dots": "shape://dot",
+}
+
+
 def _sld_symbolizer_lines(
     sym: dict[str, Any],
     geom_kind: str,
@@ -512,13 +552,19 @@ def _sld_symbolizer_lines(
     lines: list[str] = []
 
     if "point" in g_raw:
-        shape = _xe(sym.get("marker_shape") or "circle")
+        raw_shape = str(sym.get("marker_shape") or "circle").lower()
+        rot_deg = None
+        if raw_shape == "diamond":
+            shape = "square"
+            rot_deg = 45
+        else:
+            shape = _xe(raw_shape)
         sz = f"{max(4.0, float(sym.get('radius', 6.0)) * 2.0):.1f}"
         lines.append("        <se:PointSymbolizer>")
         lines.append("          <se:Graphic>")
         lines.append("            <se:Mark>")
         lines.append(f"              <se:WellKnownName>{shape}</se:WellKnownName>")
-        if sym.get("has_fill", True):
+        if sym.get("has_fill", True) and raw_shape not in ("cross", "x"):
             f_col = _xe(sym.get("fill_color") or _BASE_DEFAULT_FILL)
             f_op = f"{_clamp(float(sym.get('fill_opacity', 1.0)) * layer_opacity, 0.0, 1.0):.2f}"
             lines.append("              <se:Fill>")
@@ -527,18 +573,39 @@ def _sld_symbolizer_lines(
             lines.append("              </se:Fill>")
         if sym.get("has_stroke", True) and float(sym.get("stroke_width", 1.2) or 0) > 0:
             s_col = _xe(sym.get("stroke_color") or "#FFFFFF")
-            s_w = f"{float(sym.get('stroke_width', 1.2)):.2f}"
+            s_w = f"{max(0.5, float(sym.get('stroke_width', 1.2))):.2f}"
+            s_op = f"{_clamp(float(sym.get('stroke_opacity', 1.0)) * layer_opacity, 0.0, 1.0):.2f}"
             lines.append("              <se:Stroke>")
             lines.append(f'                <se:SvgParameter name="stroke">{s_col}</se:SvgParameter>')
             lines.append(f'                <se:SvgParameter name="stroke-width">{s_w}</se:SvgParameter>')
+            lines.append(f'                <se:SvgParameter name="stroke-opacity">{s_op}</se:SvgParameter>')
             lines.append("              </se:Stroke>")
         lines.append("            </se:Mark>")
         lines.append(f"            <se:Size>{sz}</se:Size>")
+        if rot_deg is not None:
+            lines.append(f"            <se:Rotation>{rot_deg}</se:Rotation>")
         lines.append("          </se:Graphic>")
         lines.append("        </se:PointSymbolizer>")
         return lines
 
     if "line" in g_raw:
+        passes = sym.get("stroke_layers")
+        if isinstance(passes, list) and passes:
+            for sl in passes:
+                s_col = _xe(sl.get("color") or "#1E3A8A")
+                s_w = f"{max(0.5, float(sl.get('width', 2.0))):.2f}"
+                s_op = f"{_clamp(float(sl.get('opacity', 1.0)) * layer_opacity, 0.0, 1.0):.2f}"
+                lines.append("        <se:LineSymbolizer>")
+                lines.append("          <se:Stroke>")
+                lines.append(f'            <se:SvgParameter name="stroke">{s_col}</se:SvgParameter>')
+                lines.append(f'            <se:SvgParameter name="stroke-width">{s_w}</se:SvgParameter>')
+                lines.append(f'            <se:SvgParameter name="stroke-opacity">{s_op}</se:SvgParameter>')
+                if isinstance(sl.get("dash"), list) and len(sl["dash"]) >= 2:
+                    dash = " ".join(f"{max(0.5, float(v)):.1f}" for v in sl["dash"])
+                    lines.append(f'            <se:SvgParameter name="stroke-dasharray">{dash}</se:SvgParameter>')
+                lines.append("          </se:Stroke>")
+                lines.append("        </se:LineSymbolizer>")
+            return lines
         s_col = _xe(sym.get("stroke_color") or "#1E3A8A")
         s_w = f"{max(0.5, float(sym.get('stroke_width', 2.0))):.2f}"
         s_op = f"{_clamp(float(sym.get('stroke_opacity', 1.0)) * layer_opacity, 0.0, 1.0):.2f}"
@@ -548,14 +615,33 @@ def _sld_symbolizer_lines(
         lines.append(f'            <se:SvgParameter name="stroke-width">{s_w}</se:SvgParameter>')
         lines.append(f'            <se:SvgParameter name="stroke-opacity">{s_op}</se:SvgParameter>')
         if isinstance(sym.get("line_dash"), list) and len(sym["line_dash"]) >= 2:
-            dash = " ".join(f"{float(v):.1f}" for v in sym["line_dash"])
+            dash = " ".join(f"{max(0.5, float(v)):.1f}" for v in sym["line_dash"])
             lines.append(f'            <se:SvgParameter name="stroke-dasharray">{dash}</se:SvgParameter>')
         lines.append("          </se:Stroke>")
         lines.append("        </se:LineSymbolizer>")
         return lines
 
     lines.append("        <se:PolygonSymbolizer>")
-    if sym.get("has_fill", True) and float(sym.get("fill_opacity", 0.72) or 0) > 0.001:
+    pat_name = str(sym.get("fill_pattern") or "").strip().lower()
+    if pat_name and pat_name in _SLD_HATCH_ALIAS:
+        p_col = _xe(sym.get("pattern_color") or sym.get("fill_color") or _BASE_DEFAULT_STROKE)
+        p_w = f"{max(0.5, float(sym.get('pattern_width', 1.2))):.2f}"
+        p_sz = f"{max(6.0, float(sym.get('pattern_spacing', 10.0))):.1f}"
+        lines.append("          <se:Fill>")
+        lines.append("            <se:GraphicFill>")
+        lines.append("              <se:Graphic>")
+        lines.append("                <se:Mark>")
+        lines.append(f"                  <se:WellKnownName>{_SLD_HATCH_ALIAS[pat_name]}</se:WellKnownName>")
+        lines.append("                  <se:Stroke>")
+        lines.append(f'                    <se:SvgParameter name="stroke">{p_col}</se:SvgParameter>')
+        lines.append(f'                    <se:SvgParameter name="stroke-width">{p_w}</se:SvgParameter>')
+        lines.append("                  </se:Stroke>")
+        lines.append("                </se:Mark>")
+        lines.append(f"                <se:Size>{p_sz}</se:Size>")
+        lines.append("              </se:Graphic>")
+        lines.append("            </se:GraphicFill>")
+        lines.append("          </se:Fill>")
+    elif sym.get("has_fill", True) and float(sym.get("fill_opacity", 0.72) or 0) > 0.001:
         f_col = _xe(sym.get("fill_color") or _BASE_DEFAULT_FILL)
         f_op = f"{_clamp(float(sym.get('fill_opacity', 0.72)) * layer_opacity, 0.0, 1.0):.2f}"
         lines.append("          <se:Fill>")
@@ -564,14 +650,14 @@ def _sld_symbolizer_lines(
         lines.append("          </se:Fill>")
     if sym.get("has_stroke", True) and float(sym.get("stroke_width", 1.2) or 0) > 0:
         s_col = _xe(sym.get("stroke_color") or _BASE_DEFAULT_STROKE)
-        s_w = f"{float(sym.get('stroke_width', 1.2)):.2f}"
+        s_w = f"{max(0.5, float(sym.get('stroke_width', 1.2))):.2f}"
         s_op = f"{_clamp(float(sym.get('stroke_opacity', 1.0)) * layer_opacity, 0.0, 1.0):.2f}"
         lines.append("          <se:Stroke>")
         lines.append(f'            <se:SvgParameter name="stroke">{s_col}</se:SvgParameter>')
         lines.append(f'            <se:SvgParameter name="stroke-width">{s_w}</se:SvgParameter>')
         lines.append(f'            <se:SvgParameter name="stroke-opacity">{s_op}</se:SvgParameter>')
         if isinstance(sym.get("line_dash"), list) and len(sym["line_dash"]) >= 2:
-            dash = " ".join(f"{float(v):.1f}" for v in sym["line_dash"])
+            dash = " ".join(f"{max(0.5, float(v)):.1f}" for v in sym["line_dash"])
             lines.append(f'            <se:SvgParameter name="stroke-dasharray">{dash}</se:SvgParameter>')
         lines.append("          </se:Stroke>")
     lines.append("        </se:PolygonSymbolizer>")
@@ -608,6 +694,7 @@ def style_dict_to_sld(
             lit = _xe(cat.get("value") or "")
             out.append("        <se:Rule>")
             out.append(f"          <se:Name>{r_name}</se:Name>")
+            out.append(f"          <se:Description><se:Title>{r_name}</se:Title></se:Description>")
             out.append("          <ogc:Filter>")
             out.append("            <ogc:PropertyIsEqualTo>")
             out.append(f"              <ogc:PropertyName>{safe_field}</ogc:PropertyName>")
@@ -616,22 +703,47 @@ def style_dict_to_sld(
             out.append("          </ogc:Filter>")
             out.extend(_sld_symbolizer_lines(cat.get("symbol") or {}, geom_kind, opacity))
             out.append("        </se:Rule>")
+        if isinstance(style_dict.get("default_symbol"), dict) and style_dict["default_symbol"]:
+            out.append("        <se:Rule>")
+            out.append("          <se:Name>default</se:Name>")
+            out.append("          <se:ElseFilter/>")
+            out.extend(_sld_symbolizer_lines(style_dict["default_symbol"], geom_kind, opacity))
+            out.append("        </se:Rule>")
     elif renderer == "graduated" and field and style_dict.get("ranges"):
         safe_field = _xe(field)
-        for rng in style_dict["ranges"]:
+        for idx, rng in enumerate(style_dict["ranges"]):
             r_name = _xe(rng.get("label") or "")
             lo = _xe(rng.get("lower", 0))
             hi = _xe(rng.get("upper", 0))
             out.append("        <se:Rule>")
             out.append(f"          <se:Name>{r_name}</se:Name>")
+            out.append(f"          <se:Description><se:Title>{r_name}</se:Title></se:Description>")
             out.append("          <ogc:Filter>")
-            out.append("            <ogc:PropertyIsBetween>")
-            out.append(f"              <ogc:PropertyName>{safe_field}</ogc:PropertyName>")
-            out.append(f"              <ogc:LowerBoundary><ogc:Literal>{lo}</ogc:Literal></ogc:LowerBoundary>")
-            out.append(f"              <ogc:UpperBoundary><ogc:Literal>{hi}</ogc:Literal></ogc:UpperBoundary>")
-            out.append("            </ogc:PropertyIsBetween>")
+            if idx == 0:
+                out.append("            <ogc:PropertyIsBetween>")
+                out.append(f"              <ogc:PropertyName>{safe_field}</ogc:PropertyName>")
+                out.append(f"              <ogc:LowerBoundary><ogc:Literal>{lo}</ogc:Literal></ogc:LowerBoundary>")
+                out.append(f"              <ogc:UpperBoundary><ogc:Literal>{hi}</ogc:Literal></ogc:UpperBoundary>")
+                out.append("            </ogc:PropertyIsBetween>")
+            else:
+                out.append("            <ogc:And>")
+                out.append("              <ogc:PropertyIsGreaterThan>")
+                out.append(f"                <ogc:PropertyName>{safe_field}</ogc:PropertyName>")
+                out.append(f"                <ogc:Literal>{lo}</ogc:Literal>")
+                out.append("              </ogc:PropertyIsGreaterThan>")
+                out.append("              <ogc:PropertyIsLessThanOrEqualTo>")
+                out.append(f"                <ogc:PropertyName>{safe_field}</ogc:PropertyName>")
+                out.append(f"                <ogc:Literal>{hi}</ogc:Literal>")
+                out.append("              </ogc:PropertyIsLessThanOrEqualTo>")
+                out.append("            </ogc:And>")
             out.append("          </ogc:Filter>")
             out.extend(_sld_symbolizer_lines(rng.get("symbol") or {}, geom_kind, opacity))
+            out.append("        </se:Rule>")
+        if isinstance(style_dict.get("default_symbol"), dict) and style_dict["default_symbol"]:
+            out.append("        <se:Rule>")
+            out.append("          <se:Name>default</se:Name>")
+            out.append("          <se:ElseFilter/>")
+            out.extend(_sld_symbolizer_lines(style_dict["default_symbol"], geom_kind, opacity))
             out.append("        </se:Rule>")
     else:
         out.append("        <se:Rule>")
@@ -859,6 +971,137 @@ def _compute_geojson_bounds_and_fields(geojson_path: Path) -> tuple[list[float] 
     return bounds, fields, len(features)
 
 
+def raster_colorizer_to_sld(
+    colorizer_info: dict[str, Any],
+    layer_name: str,
+    opacity: float = 1.0,
+) -> str:
+    """Serialize an ArcGIS CIM raster colorizer spec into valid SLD 1.1.0 RasterSymbolizer XML."""
+    safe_layer = _xe(layer_name)
+    op_val = f"{_clamp(opacity, 0.0, 1.0):.2f}"
+    kind = str((colorizer_info or {}).get("kind") or "stretch").lower()
+    if kind == "rgb":
+        return ""
+
+    entries: list[str] = []
+    cm_type = "ramp"
+
+    if kind == "unique":
+        cm_type = "values"
+        value_map = (colorizer_info or {}).get("value_map") or {}
+        classes = (colorizer_info or {}).get("classes") or []
+        label_by_hex = {str(c.get("color", "")).upper(): str(c.get("label", "")) for c in classes}
+        parsed_items: list[tuple[float, str, float, str]] = []
+        for raw_k, rgba in value_map.items():
+            try:
+                num_v = float(str(raw_k).replace(",", "."))
+            except ValueError:
+                continue
+            r, g, b, a = rgba
+            hx = _rgb_to_hex(r, g, b)
+            e_op = _clamp(a / 255.0, 0.0, 1.0)
+            lbl = label_by_hex.get(hx.upper(), str(raw_k))
+            parsed_items.append((num_v, hx, e_op, lbl))
+        parsed_items.sort(key=lambda t: t[0])
+        for num_v, hx, e_op, lbl in parsed_items:
+            q_str = str(int(round(num_v))) if abs(num_v - round(num_v)) < 1e-6 else f"{num_v:g}"
+            entries.append(
+                f'            <se:ColorMapEntry color="{_xe(hx)}" quantity="{q_str}" '
+                f'opacity="{e_op:.2f}" label="{_xe(lbl)}"/>'
+            )
+    elif kind == "classify":
+        cm_type = "intervals"
+        breaks = sorted((colorizer_info or {}).get("breaks") or [], key=lambda b: float(b.get("upper", 0)))
+        for brk in breaks:
+            up = float(brk.get("upper", 0.0))
+            r, g, b, a = brk.get("rgba") or (100, 116, 139, 255)
+            hx = _rgb_to_hex(r, g, b)
+            e_op = _clamp(a / 255.0, 0.0, 1.0)
+            lbl = str(brk.get("label") or f"<= {up:g}")
+            entries.append(
+                f'            <se:ColorMapEntry color="{_xe(hx)}" quantity="{up:g}" '
+                f'opacity="{e_op:.2f}" label="{_xe(lbl)}"/>'
+            )
+    else:
+        cm_type = "ramp"
+        stops = (colorizer_info or {}).get("stops") or [(0, 0, 0, 255), (255, 255, 255, 255)]
+        use_custom = bool((colorizer_info or {}).get("use_custom", False))
+        raw_min = (colorizer_info or {}).get("custom_min") if use_custom else (colorizer_info or {}).get("stats_min")
+        raw_max = (colorizer_info or {}).get("custom_max") if use_custom else (colorizer_info or {}).get("stats_max")
+        vmin = float(raw_min) if raw_min is not None and math.isfinite(float(raw_min)) else 0.0
+        vmax = float(raw_max) if raw_max is not None and math.isfinite(float(raw_max)) else (vmin + 1.0)
+        if vmax <= vmin:
+            vmax = vmin + 1.0
+        n_stops = max(2, len(stops))
+        for idx, rgba in enumerate(stops):
+            r, g, b, a = rgba
+            hx = _rgb_to_hex(r, g, b)
+            e_op = _clamp(a / 255.0, 0.0, 1.0)
+            q_val = vmin + (vmax - vmin) * (idx / (n_stops - 1))
+            lbl = ""
+            if idx == 0:
+                lbl = str((colorizer_info or {}).get("legend_min_label") or f"{vmin:g}")
+            elif idx == n_stops - 1:
+                lbl = str((colorizer_info or {}).get("legend_max_label") or f"{vmax:g}")
+            lbl_attr = f' label="{_xe(lbl)}"' if lbl else ""
+            entries.append(
+                f'            <se:ColorMapEntry color="{_xe(hx)}" quantity="{q_val:.6g}" '
+                f'opacity="{e_op:.2f}"{lbl_attr}/>'
+            )
+
+    if not entries:
+        return ""
+
+    out = [
+        '<?xml version="1.0" encoding="utf-8"?>',
+        '<StyledLayerDescriptor xmlns="http://www.opengis.net/sld" '
+        'xmlns:se="http://www.opengis.net/se" version="1.1.0">',
+        "  <NamedLayer>",
+        f"    <se:Name>{safe_layer}</se:Name>",
+        "    <UserStyle>",
+        f"      <se:Name>{safe_layer}</se:Name>",
+        "      <se:FeatureTypeStyle>",
+        "        <se:Rule>",
+        f"          <se:Name>{safe_layer}</se:Name>",
+        "          <se:RasterSymbolizer>",
+        f"            <se:Opacity>{op_val}</se:Opacity>",
+        f'            <se:ColorMap type="{cm_type}">',
+        *entries,
+        "            </se:ColorMap>",
+        "          </se:RasterSymbolizer>",
+        "        </se:Rule>",
+        "      </se:FeatureTypeStyle>",
+        "    </UserStyle>",
+        "  </NamedLayer>",
+        "</StyledLayerDescriptor>",
+    ]
+    return "\n".join(out) + "\n"
+
+
+def _make_unselected_source(arcpy_layer: Any) -> tuple[Any, str | None]:
+    """Return an unselected layer source when arcpy_layer has an active selection set."""
+    import arcpy  # type: ignore[import-not-found]
+
+    if isinstance(arcpy_layer, (str, Path)):
+        return str(arcpy_layer), None
+    try:
+        sel = arcpy_layer.getSelectionSet()
+        if not sel:
+            return arcpy_layer, None
+        ds = str(getattr(arcpy_layer, "dataSource", "") or "")
+        if not ds:
+            return arcpy_layer, None
+        def_q = str(getattr(arcpy_layer, "definitionQuery", "") or "")
+        tmp_name = f"geosync_unsel_{os.getpid()}_{abs(id(arcpy_layer)) % 100000}"
+        if arcpy.Exists(tmp_name):
+            arcpy.management.Delete(tmp_name)
+        arcpy.management.MakeFeatureLayer(ds, tmp_name, where_clause=def_q or None)
+        return tmp_name, tmp_name
+    except Exception as exc:
+        _logger.debug("Unselected feature layer fallback skipped: %s", exc)
+        return arcpy_layer, None
+
+
 def export_layer_to_geojson(arcpy_layer: Any, out_geojson_path: str | Path) -> tuple[Path, list[float] | None, list[str], int]:
     """Export an ArcGIS Pro feature layer to WGS 84 GeoJSON and return (path, bounds, fields, count)."""
     import arcpy  # type: ignore[import-not-found]
@@ -868,35 +1111,43 @@ def export_layer_to_geojson(arcpy_layer: Any, out_geojson_path: str | Path) -> t
     if out_path.exists():
         out_path.unlink()
 
+    src_target, tmp_name = _make_unselected_source(arcpy_layer)
     try:
-        arcpy.conversion.FeaturesToJSON(
-            in_features=arcpy_layer,
-            out_json_file=str(out_path),
-            format_json="NOT_FORMATTED",
-            geoJSON="GEOJSON",
-            outputToWGS84="WGS84",
-        )
-    except Exception as exc:
-        _logger.debug("FeaturesToJSON failed, falling back to SearchCursor: %s", exc)
-        wgs84 = arcpy.SpatialReference(4326)
-        attr_fields = [
-            f.name
-            for f in arcpy.ListFields(arcpy_layer)
-            if f.type not in ("Geometry", "Raster", "Blob")
-        ]
-        feats: list[dict[str, Any]] = []
-        with arcpy.da.SearchCursor(arcpy_layer, ["SHAPE@JSON"] + attr_fields, spatial_reference=wgs84) as cur:
-            for row in cur:
-                g_raw = json.loads(row[0]) if row[0] else None
-                gj_geom = _esri_geom_to_geojson(g_raw) if g_raw else None
-                if gj_geom is None:
-                    continue
-                props: dict[str, Any] = {}
-                for col, val in zip(attr_fields, row[1:]):
-                    props[col] = val if isinstance(val, (str, int, float, bool)) or val is None else str(val)
-                feats.append({"type": "Feature", "geometry": gj_geom, "properties": props})
-        fc = {"type": "FeatureCollection", "features": feats}
-        out_path.write_text(json.dumps(fc, ensure_ascii=False), encoding="utf-8")
+        try:
+            arcpy.conversion.FeaturesToJSON(
+                in_features=src_target,
+                out_json_file=str(out_path),
+                format_json="NOT_FORMATTED",
+                geoJSON="GEOJSON",
+                outputToWGS84="WGS84",
+            )
+        except Exception as exc:
+            _logger.debug("FeaturesToJSON failed, falling back to SearchCursor: %s", exc)
+            wgs84 = arcpy.SpatialReference(4326)
+            attr_fields = [
+                f.name
+                for f in arcpy.ListFields(src_target)
+                if f.type not in ("Geometry", "Raster", "Blob")
+            ]
+            feats: list[dict[str, Any]] = []
+            with arcpy.da.SearchCursor(src_target, ["SHAPE@JSON"] + attr_fields, spatial_reference=wgs84) as cur:
+                for row in cur:
+                    g_raw = json.loads(row[0]) if row[0] else None
+                    gj_geom = _esri_geom_to_geojson(g_raw) if g_raw else None
+                    if gj_geom is None:
+                        continue
+                    props: dict[str, Any] = {}
+                    for col, val in zip(attr_fields, row[1:]):
+                        props[col] = val if isinstance(val, (str, int, float, bool)) or val is None else str(val)
+                    feats.append({"type": "Feature", "geometry": gj_geom, "properties": props})
+            fc = {"type": "FeatureCollection", "features": feats}
+            out_path.write_text(json.dumps(fc, ensure_ascii=False), encoding="utf-8")
+    finally:
+        if tmp_name:
+            try:
+                arcpy.management.Delete(tmp_name)
+            except Exception as exc:
+                _logger.debug("Temp unselected layer cleanup note: %s", exc)
 
     bounds, fields, count = _compute_geojson_bounds_and_fields(out_path)
     return out_path, bounds, fields, count
@@ -910,8 +1161,16 @@ def export_layer_to_geopackage(arcpy_layer: Any, out_dir: str | Path, published_
     gpkg_path.parent.mkdir(parents=True, exist_ok=True)
     if gpkg_path.exists():
         gpkg_path.unlink()
-    arcpy.management.CreateSQLiteDatabase(str(gpkg_path), "GEOPACKAGE")
-    arcpy.conversion.FeatureClassToFeatureClass(arcpy_layer, str(gpkg_path), published_name)
+    src_target, tmp_name = _make_unselected_source(arcpy_layer)
+    try:
+        arcpy.management.CreateSQLiteDatabase(str(gpkg_path), "GEOPACKAGE")
+        arcpy.conversion.FeatureClassToFeatureClass(src_target, str(gpkg_path), published_name)
+    finally:
+        if tmp_name:
+            try:
+                arcpy.management.Delete(tmp_name)
+            except Exception as exc:
+                _logger.debug("Temp unselected layer cleanup note: %s", exc)
     return str(gpkg_path)
 
 
@@ -1584,8 +1843,21 @@ def build_layer_specs(arcpy_layers: list[Any], fallback_crs: str = "EPSG:4326") 
         crs_authid = get_layer_crs_authid(lyr, fallback=fallback_crs)
         op_raw = float(getattr(lyr, "transparency", 0.0) or 0.0)
         opacity = _clamp(1.0 - op_raw / 100.0, 0.0, 1.0)
-        style_dict = {} if is_raster else extract_layer_style(lyr, geom_kind=geom_kind)
-        sld_xml = "" if is_raster else style_dict_to_sld(style_dict, pub, geom_kind, opacity=opacity)
+        if is_raster:
+            cim = None
+            for ver in ("V3", "V2"):
+                try:
+                    cim = lyr.getDefinition(ver)
+                    if cim is not None:
+                        break
+                except Exception as exc:
+                    _logger.debug("CIM %s definition unavailable for raster %s: %s", ver, lyr.name, exc)
+            colorizer_info = extract_raster_colorizer_from_cim(cim)
+            style_dict = {}
+            sld_xml = raster_colorizer_to_sld(colorizer_info, pub, opacity=opacity)
+        else:
+            style_dict = extract_layer_style(lyr, geom_kind=geom_kind)
+            sld_xml = style_dict_to_sld(style_dict, pub, geom_kind, opacity=opacity)
         local_path = str(getattr(lyr, "dataSource", "") or "")
 
         specs.append(

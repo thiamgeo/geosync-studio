@@ -650,6 +650,15 @@ class PublishTab(QWidget):
                 sld_xml = ""
                 if lyr.source_type == "raster":
                     upload_path = lyr.local_path
+                    raw_sld, sld_ver = qgis_adapter.export_layer_sld(lyr.layer_id)
+                    if raw_sld:
+                        sld_xml = self.style_engine.prepare_sld(
+                            raw_sld_xml=raw_sld,
+                            published_name=pub,
+                            sld_version=sld_ver,
+                            layer_opacity=lyr.opacity,
+                            standalone_sld=True,
+                        ).sld_xml
                 else:
                     upload_path = qgis_adapter.export_layer_to_geopackage(
                         lyr.layer_id, tmp_dir, pub
@@ -661,7 +670,9 @@ class PublishTab(QWidget):
                             published_name=pub,
                             sld_version=sld_ver,
                             layer_opacity=lyr.opacity,
+                            svg_search_paths=qgis_adapter.get_qgis_svg_paths(),
                             layer_attributes=qgis_adapter.get_layer_field_names(lyr.layer_id),
+                            standalone_sld=True,
                         ).sld_xml
 
                 jobs.append(

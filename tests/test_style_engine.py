@@ -310,6 +310,53 @@ class TestStyleEngine(unittest.TestCase):
         self.assertIn(">5 0.5 2<", prep.sld_xml)
         self.assertTrue(any(k.startswith("semi_circle_") for k in prep.svg_assets))
 
+    def test_standalone_sld_replaces_svgs_and_aligns_dataset_schema(self) -> None:
+        raw_sld = """<?xml version="1.0" encoding="UTF-8"?>
+<StyledLayerDescriptor xmlns="http://www.opengis.net/sld" xmlns:se="http://www.opengis.net/se" xmlns:ogc="http://www.opengis.net/ogc" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1.0">
+  <NamedLayer>
+    <se:Name>old_name</se:Name>
+    <UserStyle>
+      <se:FeatureTypeStyle>
+        <se:Rule>
+          <ogc:Filter>
+            <ogc:PropertyIsEqualTo>
+              <ogc:PropertyName>NOM_DEPT</ogc:PropertyName>
+              <ogc:Literal>Thies</ogc:Literal>
+            </ogc:PropertyIsEqualTo>
+          </ogc:Filter>
+          <se:PointSymbolizer>
+            <se:Graphic>
+              <se:ExternalGraphic>
+                <se:OnlineResource xlink:href="file:///C:/missing/icon.svg?fill=%23dc2626&amp;outline=%23ffffff" xlink:type="simple"/>
+                <se:Format>image/svg+xml</se:Format>
+              </se:ExternalGraphic>
+            </se:Graphic>
+          </se:PointSymbolizer>
+        </se:Rule>
+        <se:Rule>
+          <se:Name>empty_rule</se:Name>
+        </se:Rule>
+      </se:FeatureTypeStyle>
+    </UserStyle>
+  </NamedLayer>
+</StyledLayerDescriptor>"""
+        engine = StyleEngine()
+        prep = engine.prepare_sld(raw_sld, "sites", standalone_sld=True)
+        self.assertNotIn("ExternalGraphic", prep.sld_xml)
+        self.assertNotIn("empty_rule", prep.sld_xml)
+        self.assertIn("<se:WellKnownName>circle</se:WellKnownName>", prep.sld_xml)
+        self.assertIn("#dc2626", prep.sld_xml)
+        self.assertEqual(prep.svg_assets, {})
+
+        aligned = engine.align_sld_for_dataset(
+            prep.sld_xml,
+            dataset_name="geonode:sites_thies",
+            attribute_names=["fid", "nom_dept"],
+            standalone_sld=True,
+        )
+        self.assertIn("<se:Name>geonode:sites_thies</se:Name>", aligned)
+        self.assertIn("<ogc:PropertyName>nom_dept</ogc:PropertyName>", aligned)
+
 
 if __name__ == "__main__":
     unittest.main()

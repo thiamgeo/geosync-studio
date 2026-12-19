@@ -12,6 +12,7 @@ from typing import Callable
 import requests
 
 from .models import GeoNodeConfig, GeoNodeUploadResult
+from .style_engine import StyleEngine
 
 _logger = logging.getLogger(__name__)
 
@@ -96,6 +97,36 @@ class GeoNodeClient:
         data = resp.json()
         return list(data.get("datasets") or data.get("results") or [])
 
+    def get_dataset_schema(self, resource_pk: int) -> tuple[str, list[str]]:
+        """Return (alternate_or_name, attribute_names) from GET /api/v2/datasets/{pk}/."""
+        if not self.base_url:
+            return "", []
+        try:
+            resp = self.session.get(
+                f"{self.base_url}/api/v2/datasets/{int(resource_pk)}/",
+                headers=self._headers(),
+                auth=self._auth(),
+                timeout=self.timeout,
+            )
+            if not resp.ok:
+                return "", []
+            payload = resp.json() if resp.content else {}
+            ds_obj = payload.get("dataset") if isinstance(payload, dict) else None
+            if not isinstance(ds_obj, dict):
+                ds_obj = payload if isinstance(payload, dict) else {}
+            ds_name = str(ds_obj.get("alternate") or ds_obj.get("name") or "").strip()
+            attr_set = ds_obj.get("attribute_set") or []
+            attrs: list[str] = []
+            for entry in attr_set if isinstance(attr_set, list) else []:
+                if isinstance(entry, dict) and entry.get("attribute"):
+                    attrs.append(str(entry["attribute"]))
+                elif isinstance(entry, str) and entry.strip():
+                    attrs.append(entry.strip())
+            return ds_name, attrs
+        except Exception as exc:
+            _logger.debug("GeoNode schema lookup skipped for dataset %s: %s", resource_pk, exc)
+            return "", []
+
     def upload_dataset(
         self,
         file_path: str | Path,
@@ -175,11 +206,11 @@ class GeoNodeClient:
 
         if exec_id and poll_timeout_s > 0:
             if on_progress:
-                on_progress("style")
+                on_progress("processing")
             deadline = time.monotonic() + float(poll_timeout_s)
             while time.monotonic() < deadline:
                 if on_progress:
-                    on_progress("style")
+                    on_progress("processing")
                 st_resp = self.session.get(
                     f"{self.base_url}/api/v2/executionrequest/{exec_id}/",
                     headers=self._headers(),
@@ -220,12 +251,19 @@ class GeoNodeClient:
             if m_pk:
                 resource_pk = int(m_pk.group(1))
 
-        if status == "processed" and sld_xml and resource_pk is not None and src.suffix.lower() not in (".tif", ".tiff"):
+        if status == "processed" and sld_xml and resource_pk is not None:
             if on_progress:
                 on_progress("style")
+            ds_name, ds_attrs = self.get_dataset_schema(resource_pk)
+            aligned_sld = StyleEngine().align_sld_for_dataset(
+                sld_xml,
+                dataset_name=ds_name,
+                attribute_names=ds_attrs or None,
+                standalone_sld=True,
+            )
             style_ok, style_msg = self.upload_style(
                 resource_pk=resource_pk,
-                sld_xml=sld_xml,
+                sld_xml=aligned_sld,
                 style_name=src.stem,
                 poll_timeout_s=min(float(poll_timeout_s), 30.0),
                 on_progress=on_progress,
@@ -289,11 +327,11 @@ class GeoNodeClient:
         exec_id = str(payload.get("execution_id") or payload.get("id") or "")
         if exec_id and poll_timeout_s > 0:
             if on_progress:
-                on_progress("style")
+                on_progress("processing")
             deadline = time.monotonic() + float(poll_timeout_s)
             while time.monotonic() < deadline:
                 if on_progress:
-                    on_progress("style")
+                    on_progress("processing")
                 try:
                     st_resp = self.session.get(
                         f"{self.base_url}/api/v2/executionrequest/{exec_id}/",

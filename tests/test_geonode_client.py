@@ -41,6 +41,16 @@ class _FakeGNSession:
             return _FakeGNResponse(200, {"total": 4, "datasets": [{"pk": 10, "title": "Communes"}]})
         if "/api/v2/executionrequest/" in url:
             return _FakeGNResponse(200, {"request": {"status": "finished"}})
+        if url.endswith("/api/v2/datasets/10/"):
+            return _FakeGNResponse(
+                200,
+                {
+                    "dataset": {
+                        "alternate": "geonode:communes",
+                        "attribute_set": [{"attribute": "fid"}, {"attribute": "nom"}],
+                    }
+                },
+            )
         return _FakeGNResponse(404, {"detail": "not found"})
 
     def post(self, url: str, **kwargs):
