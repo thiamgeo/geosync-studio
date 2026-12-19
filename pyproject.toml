@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "geosync-studio"
 version = "1.0.4"
-description = "Pure-Python GeoServer/PostGIS sync engine and QGIS plugin for effortless publishing, live style sync, and interactive WebGIS."
+description = "QGIS & ArcGIS Pro suite to publish vector/raster projects to GeoServer/GeoNode, deploy MapLibre/Leaflet WebGIS maps, and export 300 DPI Atlas PNG layouts."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "GPL-3.0-or-later" }
