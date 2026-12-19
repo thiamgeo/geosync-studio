@@ -363,12 +363,34 @@ def render_leaflet_js() -> str:
     return selected.has(String(props[st.field] ?? ""));
   }
 
-  function buildLeafletStyleForFeature(layer, feat) {
+  function buildLeafletStyleForFeature(layer, feat, passIdx) {
     const sym = resolveFeatureSymbol(layer, feat);
+    if (sym && sym.line_wave && String(layer.geometry_type || "").toLowerCase().includes("line")) {
+      return { color: sym.stroke_color || "#0C64FF", weight: 1, opacity: 0, fillOpacity: 0 };
+    }
     const layerOp = typeof layer.opacity === "number" ? layer.opacity : 1.0;
+    const passes = Array.isArray(sym.stroke_layers) ? sym.stroke_layers : [];
     const hasFill = sym.has_fill !== false && Number(sym.fill_opacity ?? 0.78) > 0.001;
+    const fillOp = (passIdx && passIdx > 0) ? 0 : (hasFill ? Math.max(0, Math.min(1, Number(sym.fill_opacity ?? 0.78) * layerOp)) : 0);
+    if (typeof passIdx === "number" && passes.length > 0) {
+      if (passIdx >= passes.length) {
+        return { opacity: 0, weight: 0, fillOpacity: fillOp, fillColor: sym.fill_color || "#3B82F6" };
+      }
+      const sl = passes[passIdx];
+      const op = Math.max(0, Math.min(1, Number(sl.opacity ?? 1.0) * layerOp));
+      const dash = Array.isArray(sl.dash) && sl.dash.length >= 2 ? sl.dash.map((n) => Math.max(1, Math.round(n * 3))).join(" ") : null;
+      return {
+        color: sl.color || "#1E3A8A",
+        weight: Math.max(0.5, Number(sl.width ?? 1.5)),
+        opacity: op,
+        fillColor: sym.fill_color || "#3B82F6",
+        fillOpacity: fillOp,
+        dashArray: dash,
+        lineCap: sl.cap || "round",
+        lineJoin: sl.join || "round"
+      };
+    }
     const hasStroke = sym.has_stroke !== false && Number(sym.stroke_opacity ?? 1.0) > 0.001 && Number(sym.stroke_width ?? 1.5) > 0;
-    const fillOp = hasFill ? Math.max(0, Math.min(1, Number(sym.fill_opacity ?? 0.78) * layerOp)) : 0;
     const strokeOp = hasStroke ? Math.max(0, Math.min(1, Number(sym.stroke_opacity ?? 1.0) * layerOp)) : 0;
     const dash = Array.isArray(sym.line_dash) && sym.line_dash.length >= 2 ? sym.line_dash.map((n) => Math.max(1, Math.round(n * 3))).join(" ") : null;
     return {
@@ -625,6 +647,7 @@ def render_leaflet_js() -> str:
       else if (!visible && map.hasLayer(entry.image)) map.removeLayer(entry.image);
     }
     scheduleLeafletLabels();
+    scheduleDecorationRedraw();
   }
 
   function applyLayerOpacity(layer, opacity) {
@@ -638,14 +661,25 @@ def render_leaflet_js() -> str:
       entry.image.setOpacity(opacity);
     }
     for (const part of entry.parts) {
-      part.eachLayer((sub) => {
-        if (typeof sub.setOpacity === "function") {
-          sub.setOpacity(opacity);
-        } else if (typeof sub.setStyle === "function" && sub.feature) {
-          sub.setStyle(buildLeafletStyleForFeature(layer, sub.feature));
-        }
-      });
+      if (typeof part.eachLayer === "function") {
+        part.eachLayer((sub) => {
+          if (typeof sub.eachLayer === "function") {
+            sub.eachLayer((leaf) => {
+              if (typeof leaf.setOpacity === "function") {
+                leaf.setOpacity(opacity);
+              } else if (typeof leaf.setStyle === "function" && leaf.feature) {
+                leaf.setStyle(buildLeafletStyleForFeature(layer, leaf.feature, leaf._geosyncPassIdx));
+              }
+            });
+          } else if (typeof sub.setOpacity === "function") {
+            sub.setOpacity(opacity);
+          } else if (typeof sub.setStyle === "function" && sub.feature) {
+            sub.setStyle(buildLeafletStyleForFeature(layer, sub.feature, sub._geosyncPassIdx));
+          }
+        });
+      }
     }
+    scheduleDecorationRedraw();
   }
 
   function toggleCategoryFilter(layer, catVal) {
@@ -664,19 +698,25 @@ def render_leaflet_js() -> str:
     if (entry) {
       for (const part of entry.parts) {
         part.eachLayer((sub) => {
-          if (!sub.feature) return;
-          const visible = featureMatchesActiveLegendFilter(layer, sub.feature);
-          if (typeof sub.setStyle === "function") {
-            const st = buildLeafletStyleForFeature(layer, sub.feature);
-            sub.setStyle(visible ? st : { opacity: 0, fillOpacity: 0 });
-          } else if (typeof sub.setOpacity === "function") {
-            sub.setOpacity(visible ? (typeof layer.opacity === "number" ? layer.opacity : 1) : 0);
-          }
+          if (!sub.feature && typeof sub.eachLayer !== "function") return;
+          const applyOne = (leaf) => {
+            if (!leaf.feature) return;
+            const visible = featureMatchesActiveLegendFilter(layer, leaf.feature);
+            if (typeof leaf.setStyle === "function") {
+              const st = buildLeafletStyleForFeature(layer, leaf.feature, leaf._geosyncPassIdx);
+              leaf.setStyle(visible ? st : { opacity: 0, fillOpacity: 0 });
+            } else if (typeof leaf.setOpacity === "function") {
+              leaf.setOpacity(visible ? (typeof layer.opacity === "number" ? layer.opacity : 1) : 0);
+            }
+          };
+          if (typeof sub.eachLayer === "function") sub.eachLayer(applyOne);
+          else applyOne(sub);
         });
       }
     }
     renderSidebar();
     scheduleLeafletLabels();
+    scheduleDecorationRedraw();
   }
 
   function moveLayerInOrder(fromIdx, toIdx) {
@@ -813,8 +853,250 @@ def render_leaflet_js() -> str:
         });
       }
     });
+    const grp = L.layerGroup();
+    const baseSt = layer.style || {};
+    const allSyms = [baseSt.symbol, baseSt.default_symbol];
+    if (Array.isArray(baseSt.categories)) for (const c of baseSt.categories) allSyms.push(c && c.symbol);
+    if (Array.isArray(baseSt.ranges)) for (const r of baseSt.ranges) allSyms.push(r && r.symbol);
+    if (Array.isArray(baseSt.rules)) for (const r of baseSt.rules) allSyms.push(r && r.symbol);
+    const maxPasses = Math.min(4, Math.max(1, allSyms.reduce((acc, s) => Math.max(acc, Array.isArray(s && s.stroke_layers) ? s.stroke_layers.length : 0), 0)));
+
+    if (maxPasses > 1 && !String(layer.geometry_type || "").toLowerCase().includes("point")) {
+      for (let pIdx = 0; pIdx < maxPasses - 1; pIdx++) {
+        const bgPass = L.geoJSON(gj, {
+          pane: paneName,
+          renderer: canvasRenderer,
+          interactive: false,
+          style: (feat) => buildLeafletStyleForFeature(layer, feat, pIdx),
+        });
+        bgPass.eachLayer((leaf) => { leaf._geosyncPassIdx = pIdx; });
+        grp.addLayer(bgPass);
+      }
+      part.eachLayer((leaf) => {
+        leaf._geosyncPassIdx = maxPasses - 1;
+        if (leaf.feature && typeof leaf.setStyle === "function") {
+          leaf.setStyle(buildLeafletStyleForFeature(layer, leaf.feature, maxPasses - 1));
+        }
+      });
+    }
+    grp.addLayer(part);
     labelCandidates.set(layer.published_name, cands);
-    return part;
+    scheduleDecorationRedraw();
+    return grp;
+  }
+
+  // --- Leaflet Canvas Decoration Overlay (line markers, railway ticks, waves, polygon hatches) ---
+  const decoImgCache = new Map();
+  let decoCanvasEl = null;
+  let decoRafId = null;
+
+  function ensureDecoImage(uri) {
+    if (!uri || typeof uri !== "string" || !uri.startsWith("data:image/")) return null;
+    if (decoImgCache.has(uri)) return decoImgCache.get(uri);
+    const img = new Image();
+    img.onload = () => { scheduleDecorationRedraw(); };
+    img.src = uri;
+    decoImgCache.set(uri, img);
+    return null;
+  }
+
+  function ensureDecoCanvas() {
+    if (decoCanvasEl) return decoCanvasEl;
+    const pName = "geosync_deco_pane";
+    const pane = map.getPane(pName) || map.createPane(pName);
+    pane.style.zIndex = "590";
+    pane.style.pointerEvents = "none";
+    const cv = document.createElement("canvas");
+    cv.style.position = "absolute";
+    cv.style.top = "0";
+    cv.style.left = "0";
+    cv.style.pointerEvents = "none";
+    pane.appendChild(cv);
+    decoCanvasEl = cv;
+    map.on("moveend zoomend resize", scheduleDecorationRedraw);
+    return cv;
+  }
+
+  function walkScreenPolyline(pts, spacing, cb) {
+    let carry = spacing * 0.5;
+    for (let i = 1; i < pts.length; i++) {
+      const x0 = pts[i - 1][0], y0 = pts[i - 1][1];
+      const x1 = pts[i][0], y1 = pts[i][1];
+      const dx = x1 - x0, dy = y1 - y0;
+      const segLen = Math.hypot(dx, dy);
+      if (segLen < 0.5) continue;
+      const angle = Math.atan2(dy, dx);
+      let d = carry;
+      while (d <= segLen) {
+        const t = d / segLen;
+        cb(x0 + dx * t, y0 + dy * t, angle);
+        d += spacing;
+      }
+      carry = d - segLen;
+    }
+  }
+
+  function drawLeafletLineDecorations() {
+    const cv = ensureDecoCanvas();
+    const size = map.getSize();
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const topLeft = map.containerPointToLayerPoint([0, 0]);
+    L.DomUtil.setPosition(cv, topLeft);
+    if (cv.width !== Math.round(size.x * dpr) || cv.height !== Math.round(size.y * dpr)) {
+      cv.width = Math.round(size.x * dpr);
+      cv.height = Math.round(size.y * dpr);
+      cv.style.width = size.x + "px";
+      cv.style.height = size.y + "px";
+    }
+    const ctx = cv.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, size.x, size.y);
+
+    const ordered = [...(config.layers || [])].reverse();
+    for (const layer of ordered) {
+      if (layer.visible === false || layer.mode !== "geojson") continue;
+      const gj = geojsonCache.get(layer.published_name);
+      if (!gj || !Array.isArray(gj.features)) continue;
+      const layerOp = typeof layer.opacity === "number" ? layer.opacity : 1.0;
+      if (layerOp <= 0.001) continue;
+
+      const projPt = (c) => {
+        const cp = map.latLngToContainerPoint([c[1], c[0]]);
+        return [cp.x, cp.y];
+      };
+      for (const feat of gj.features) {
+        if (!featureMatchesActiveLegendFilter(layer, feat)) continue;
+        const geom = feat.geometry;
+        if (!geom || !geom.coordinates) continue;
+        const sym = resolveFeatureSymbol(layer, feat);
+        const hasWave = Boolean(sym.line_wave);
+        const markers = Array.isArray(sym.line_markers) ? sym.line_markers : [];
+        const hasTile = typeof sym.fill_pattern_tile === "string" && sym.fill_pattern_tile.startsWith("data:image/");
+        if (!hasWave && markers.length === 0 && !hasTile) continue;
+
+        const gt = String(geom.type || "").toLowerCase();
+        if ((gt === "polygon" || gt === "multipolygon") && hasTile) {
+          const img = ensureDecoImage(sym.fill_pattern_tile);
+          if (img && img.complete && img.naturalWidth > 0) {
+            const pat = ctx.createPattern(img, "repeat");
+            if (pat) {
+              const polys = gt === "polygon" ? [geom.coordinates] : geom.coordinates;
+              ctx.save();
+              ctx.globalAlpha = Number(sym.pattern_opacity ?? 1.0) * layerOp;
+              ctx.beginPath();
+              for (const poly of polys) {
+                for (const ring of poly) {
+                  ring.forEach((c, i) => {
+                    const p = projPt(c);
+                    if (i === 0) ctx.moveTo(p[0], p[1]);
+                    else ctx.lineTo(p[0], p[1]);
+                  });
+                  ctx.closePath();
+                }
+              }
+              ctx.fillStyle = pat;
+              ctx.fill("evenodd");
+              ctx.restore();
+            }
+          }
+        }
+
+        let lines = [];
+        if (gt === "linestring") lines = [geom.coordinates];
+        else if (gt === "multilinestring") lines = geom.coordinates;
+        else if (gt === "polygon") lines = geom.coordinates;
+        else if (gt === "multipolygon") for (const poly of geom.coordinates) for (const ring of poly) lines.push(ring);
+
+        for (const rawLine of lines) {
+          if (!Array.isArray(rawLine) || rawLine.length < 2) continue;
+          const pts = rawLine.map(projPt);
+          let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+          for (const p of pts) {
+            if (p[0] < minX) minX = p[0]; if (p[1] < minY) minY = p[1];
+            if (p[0] > maxX) maxX = p[0]; if (p[1] > maxY) maxY = p[1];
+          }
+          if (maxX < -40 || minX > size.x + 40 || maxY < -40 || minY > size.y + 40) continue;
+
+          if (hasWave) {
+            const wl = Math.max(8, Number(sym.wave_wavelength || 14));
+            const amp = Math.max(1.2, Number(sym.wave_amplitude || 2.2));
+            ctx.save();
+            ctx.strokeStyle = sym.stroke_color || "#0C64FF";
+            ctx.globalAlpha = Number(sym.stroke_opacity ?? 1.0) * layerOp;
+            ctx.lineWidth = Math.max(1.0, Number(sym.stroke_width || 1.4));
+            ctx.lineCap = "round";
+            ctx.lineJoin = "round";
+            ctx.beginPath();
+            let dist = 0;
+            ctx.moveTo(pts[0][0], pts[0][1]);
+            for (let i = 1; i < pts.length; i++) {
+              const x0 = pts[i - 1][0], y0 = pts[i - 1][1];
+              const x1 = pts[i][0], y1 = pts[i][1];
+              const seg = Math.hypot(x1 - x0, y1 - y0);
+              if (seg < 0.5) continue;
+              const nx = -(y1 - y0) / seg, ny = (x1 - x0) / seg;
+              const steps = Math.max(1, Math.ceil(seg / 3));
+              for (let s = 1; s <= steps; s++) {
+                const t = s / steps;
+                const d = dist + seg * t;
+                const off = Math.sin((d / wl) * Math.PI * 2) * amp;
+                ctx.lineTo(x0 + (x1 - x0) * t + nx * off, y0 + (y1 - y0) * t + ny * off);
+              }
+              dist += seg;
+            }
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          for (const lm of markers) {
+            const spacing = Math.max(5, Number(lm.spacing || 12));
+            const sz = Math.max(4, Number(lm.size || 8));
+            const op = Number(lm.opacity ?? 1.0) * layerOp;
+            const col = lm.stroke_color || lm.color || "#0F172A";
+            const fillCol = lm.color || col;
+            const sw = Math.max(0.8, Number(lm.stroke_width || 1.1));
+            const img = lm.icon ? ensureDecoImage(lm.icon) : null;
+            const useImg = img && img.complete && img.naturalWidth > 0;
+            const pr = Math.max(1, Number(lm.pixel_ratio || 2));
+            const extraRot = (Number(lm.angle || 0) * Math.PI) / 180;
+            walkScreenPolyline(pts, spacing, (px, py, ang) => {
+              if (px < -30 || px > size.x + 30 || py < -30 || py > size.y + 30) return;
+              ctx.save();
+              ctx.globalAlpha = op;
+              ctx.translate(px, py);
+              if (lm.rotate !== false) ctx.rotate(ang);
+              if (useImg) {
+                const iw = img.naturalWidth / pr;
+                const ih = img.naturalHeight / pr;
+                ctx.drawImage(img, -iw / 2, -ih / 2, iw, ih);
+              } else {
+                if (extraRot) ctx.rotate(extraRot);
+                ctx.strokeStyle = col;
+                ctx.fillStyle = fillCol;
+                ctx.lineWidth = sw;
+                ctx.lineCap = "round";
+                if (lm.shape === "line" || lm.kind === "hash") {
+                  ctx.beginPath(); ctx.moveTo(0, -sz / 2); ctx.lineTo(0, sz / 2); ctx.stroke();
+                } else if (lm.shape === "arrow") {
+                  ctx.beginPath(); ctx.moveTo(-sz * 0.4, -sz * 0.35); ctx.lineTo(sz * 0.4, 0); ctx.lineTo(-sz * 0.4, sz * 0.35); ctx.closePath(); ctx.fill();
+                } else {
+                  ctx.beginPath(); ctx.arc(0, 0, sz / 2.2, 0, Math.PI * 2); ctx.fill();
+                }
+              }
+              ctx.restore();
+            });
+          }
+        }
+      }
+    }
+  }
+
+  function scheduleDecorationRedraw() {
+    if (decoRafId !== null) return;
+    decoRafId = requestAnimationFrame(() => {
+      decoRafId = null;
+      drawLeafletLineDecorations();
+    });
   }
 
   function resolveLeafletImageUrl(layer) {
@@ -906,6 +1188,7 @@ def render_leaflet_js() -> str:
     entry.parts.push(partLayer);
     if (layer.visible !== false) partLayer.addTo(map);
     scheduleLeafletLabels();
+    scheduleDecorationRedraw();
   }
 
   function loadGeoJsonLayersProgressively() {
@@ -1313,9 +1596,14 @@ def render_leaflet_js() -> str:
     }
 
     function renderLineSvgHtml(s) {
+      if (s.line_wave) {
+        const col = escapeHtml(s.stroke_color || "#0C64FF");
+        const sw = Math.max(1.2, Math.min(3.5, Number(s.stroke_width || 1.5)));
+        return '<span class="legend-svg-slot" style="width:26px;"><svg width="26" height="14" viewBox="0 0 26 14" aria-hidden="true"><path d="M1,7 Q4,2 7,7 T13,7 T19,7 T25,7" fill="none" stroke="' + col + '" stroke-width="' + sw.toFixed(1) + '" stroke-linecap="round"/></svg></span>';
+      }
       const passes = Array.isArray(s.stroke_layers) && s.stroke_layers.length
         ? s.stroke_layers
-        : [{ color: s.stroke_color || "#1E3A8A", width: s.stroke_width ?? 2, opacity: s.stroke_opacity ?? 1, dash: s.line_dash, cap: s.line_cap }];
+        : (s.has_stroke !== false ? [{ color: s.stroke_color || "#1E3A8A", width: s.stroke_width ?? 2, opacity: s.stroke_opacity ?? 1, dash: s.line_dash, cap: s.line_cap }] : []);
       const segs = passes.map((sl) => {
         const op = Math.max(0, Math.min(1, Number(sl.opacity ?? 1)));
         if (op <= 0.001) return "";
@@ -1325,7 +1613,15 @@ def render_leaflet_js() -> str:
           : "";
         return '<line x1="1" y1="7" x2="25" y2="7" stroke="' + escapeHtml(sl.color || "#1E3A8A") + '" stroke-width="' + sw.toFixed(1) + '" stroke-opacity="' + op.toFixed(2) + '" stroke-linecap="' + escapeHtml(sl.cap || "round") + '"' + dashAttr + '/>';
       }).join("");
-      return '<span class="legend-svg-slot" style="width:26px;"><svg width="26" height="14" viewBox="0 0 26 14" aria-hidden="true">' + segs + '</svg></span>';
+      const lmSegs = (Array.isArray(s.line_markers) ? s.line_markers : []).map((lm) => {
+        const col = escapeHtml(lm.stroke_color || lm.color || "#0F172A");
+        const sw = Math.max(1.0, Math.min(2.5, Number(lm.stroke_width || 1.2)));
+        if (lm.shape === "line" || lm.kind === "hash") {
+          return [6, 13, 20].map((tx) => '<line x1="' + tx + '" y1="3" x2="' + tx + '" y2="11" stroke="' + col + '" stroke-width="' + sw.toFixed(1) + '" stroke-linecap="round"/>').join("");
+        }
+        return [7, 19].map((tx) => '<circle cx="' + tx + '" cy="7" r="2.2" fill="' + col + '"/>').join("");
+      }).join("");
+      return '<span class="legend-svg-slot" style="width:26px;"><svg width="26" height="14" viewBox="0 0 26 14" aria-hidden="true">' + segs + lmSegs + '</svg></span>';
     }
 
     const layerSyms = [];

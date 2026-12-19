@@ -1132,13 +1132,13 @@ class WebGISTab(QWidget):
         max_asset_bytes: int | None = None,
         on_progress: Callable[[int, str], None] | None = None,
     ) -> Path:
-        """Export active QGIS vector layers to GeoJSON + styles and generate standalone WebGIS."""
+        """Export active QGIS vector and raster layers and generate standalone WebGIS."""
         layers = self._collect_target_layers()
-        vector_layers = [lyr for lyr in layers if lyr.source_type != "raster"]
-        if not vector_layers:
+        target_layers = [lyr for lyr in layers if lyr.source_type != "wms"]
+        if not target_layers:
             raise ValueError(
                 tr(
-                    "Aucune couche vectorielle cochée à exporter. "
+                    "Aucune couche cochée à exporter. "
                     "Cochez au moins une couche dans l'étape 2 (ou ouvrez un projet QGIS)."
                 )
             )
@@ -1162,15 +1162,42 @@ class WebGISTab(QWidget):
         new_layer_cache: dict[str, dict] = {}
 
         geojson_sources: dict[str, str | Path] = {}
+        image_sources: dict[str, str | Path] = {}
         web_layers: list[WebGISLayerConfig] = []
         bounds_list: list[list[float]] = []
 
-        total_vec = max(1, len(vector_layers))
-        for vec_idx, lyr in enumerate(vector_layers):
+        total_vec = max(1, len(target_layers))
+        for vec_idx, lyr in enumerate(target_layers):
             pub = sanitize_identifier(lyr.published_name or lyr.name, "layer")
             if on_progress is not None:
                 pct = int(10 + ((vec_idx + 1) / total_vec) * 60)
                 on_progress(pct, tr("Export couche {name}...", name=lyr.name))
+            if lyr.source_type == "raster":
+                png_path = data_dir / f"{pub}.png"
+                _, bnd, r_style = qgis_adapter.export_raster_to_webgis_png(
+                    lyr.layer_id, str(png_path)
+                )
+                image_sources[pub] = png_path
+                if bnd:
+                    bounds_list.append(bnd)
+                web_layers.append(
+                    WebGISLayerConfig(
+                        id=lyr.layer_id,
+                        name=lyr.name,
+                        published_name=pub,
+                        mode="image",
+                        geometry_type="raster",
+                        visible=lyr.visible,
+                        opacity=lyr.opacity,
+                        group_path=list(lyr.group_path),
+                        bounds=bnd,
+                        data_url=f"data/{pub}.png",
+                        style=r_style,
+                        fields=[],
+                        feature_count=0,
+                    )
+                )
+                continue
             gj_path = data_dir / f"{pub}.geojson"
             cache_key = str(gj_path.resolve())
             existing_gz = sorted(data_dir.glob(f"{pub}.geojson.gz")) + sorted(
@@ -1303,6 +1330,7 @@ class WebGISTab(QWidget):
             cfg,
             out_path,
             geojson_sources=geojson_sources,
+            image_sources=image_sources,
             embed_offline_js=embed_offline_js,
             max_asset_bytes=max_asset_bytes,
         )

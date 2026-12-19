@@ -215,6 +215,7 @@ def extract_cim_symbol_dict(cim_sym: Any, geom_kind: str = "polygon") -> dict[st
     pattern_width = 1.2
 
     stroke_layers: list[dict[str, Any]] = []
+    line_markers: list[dict[str, Any]] = []
     marker_shape = "circle"
     marker_radius = 6.0
     marker_fill = _BASE_DEFAULT_FILL
@@ -275,19 +276,31 @@ def extract_cim_symbol_dict(cim_sym: Any, geom_kind: str = "polygon") -> dict[st
             found_marker = True
             pt_size = float(getattr(sl, "size", 8.0) or 8.0)
             marker_radius = round(max(3.5, min(22.0, pt_size * 0.65)), 2)
+            local_shape = "circle"
+            local_fill = _BASE_DEFAULT_FILL
+            local_fill_op = 1.0
+            local_stroke = "#FFFFFF"
+            local_stroke_w = 1.2
+            local_stroke_op = 1.0
             # Inspect nested markerGraphics if VectorMarker
             mg_list = getattr(sl, "markerGraphics", None) or []
             if mg_list and getattr(mg_list[0], "symbol", None) is not None:
                 sub = extract_cim_symbol_dict(mg_list[0].symbol, "polygon")
                 if sub.get("has_fill"):
-                    marker_fill = sub.get("fill_color", _BASE_DEFAULT_FILL)
-                    marker_fill_op = float(sub.get("fill_opacity", 1.0))
+                    local_fill = sub.get("fill_color", _BASE_DEFAULT_FILL)
+                    local_fill_op = float(sub.get("fill_opacity", 1.0))
                 if sub.get("has_stroke"):
-                    marker_stroke = sub.get("stroke_color", "#FFFFFF")
-                    marker_stroke_w = float(sub.get("stroke_width", 1.2))
-                    marker_stroke_op = float(sub.get("stroke_opacity", 1.0))
+                    local_stroke = sub.get("stroke_color", "#FFFFFF")
+                    local_stroke_w = float(sub.get("stroke_width", 1.2))
+                    local_stroke_op = float(sub.get("stroke_opacity", 1.0))
                 geom_obj = getattr(mg_list[0], "geometry", None)
-                if geom_obj is not None and len(getattr(geom_obj, "rings", None) or []) > 0:
+                if geom_obj is not None and len(getattr(geom_obj, "paths", None) or []) > 0:
+                    paths = geom_obj.paths
+                    if len(paths) == 1 and len(paths[0]) == 2:
+                        local_shape = "line"
+                    else:
+                        local_shape = "cross"
+                elif geom_obj is not None and len(getattr(geom_obj, "rings", None) or []) > 0:
                     ring_pts = geom_obj.rings[0]
                     if len(ring_pts) == 5:
                         try:
@@ -297,29 +310,64 @@ def extract_cim_symbol_dict(cim_sym: Any, geom_kind: str = "polygon") -> dict[st
                             span_y = max(1e-9, max(ys) - min(ys))
                             dx = abs(float(ring_pts[1][0]) - float(ring_pts[0][0])) / span_x
                             dy = abs(float(ring_pts[1][1]) - float(ring_pts[0][1])) / span_y
-                            marker_shape = "diamond" if (dx > 0.15 and dy > 0.15) else "square"
+                            if span_x < span_y * 0.25:
+                                local_shape = "line"
+                            else:
+                                local_shape = "diamond" if (dx > 0.15 and dy > 0.15) else "square"
                         except (TypeError, ValueError, IndexError):
-                            marker_shape = "square"
+                            local_shape = "square"
                     elif len(ring_pts) == 4:
-                        marker_shape = "triangle"
+                        local_shape = "triangle"
                     elif len(ring_pts) == 11:
-                        marker_shape = "star"
+                        local_shape = "star"
             elif "CharacterMarker" in sl_type and getattr(sl, "symbol", None) is not None:
                 sub = extract_cim_symbol_dict(sl.symbol, "polygon")
                 if sub.get("has_fill"):
-                    marker_fill = sub.get("fill_color", _BASE_DEFAULT_FILL)
-                    marker_fill_op = float(sub.get("fill_opacity", 1.0))
+                    local_fill = sub.get("fill_color", _BASE_DEFAULT_FILL)
+                    local_fill_op = float(sub.get("fill_opacity", 1.0))
                 if sub.get("has_stroke"):
-                    marker_stroke = sub.get("stroke_color", "#FFFFFF")
-                    marker_stroke_w = float(sub.get("stroke_width", 1.2))
-                    marker_stroke_op = float(sub.get("stroke_opacity", 1.0))
-                marker_shape = "circle"
+                    local_stroke = sub.get("stroke_color", "#FFFFFF")
+                    local_stroke_w = float(sub.get("stroke_width", 1.2))
+                    local_stroke_op = float(sub.get("stroke_opacity", 1.0))
+                local_shape = "circle"
             else:
                 col_obj = getattr(sl, "color", None)
                 if col_obj is not None:
-                    marker_fill, marker_fill_op = cim_color_to_hex_opacity(col_obj)
+                    local_fill, local_fill_op = cim_color_to_hex_opacity(col_obj)
                 raw_shape = str(getattr(sl, "characterIndex", "") or getattr(sl, "style", "circle")).lower()
-                marker_shape = _MARKER_SHAPE_MAP.get(raw_shape, "circle")
+                local_shape = _MARKER_SHAPE_MAP.get(raw_shape, "circle")
+
+            placement = getattr(sl, "markerPlacement", None)
+            if placement is not None and ("line" in g_raw or "polygon" in g_raw):
+                tmpl = list(getattr(placement, "placementTemplate", None) or [])
+                spacing_pt = float(tmpl[0]) if tmpl and float(tmpl[0]) > 0 else max(8.0, pt_size * 1.6)
+                spacing_px = round(max(6.0, spacing_pt * 1.333), 2)
+                off_pt = float(getattr(placement, "offset", 0.0) or 0.0)
+                angle_to_line = bool(getattr(placement, "angleToLine", True))
+                line_markers.append(
+                    {
+                        "kind": "marker",
+                        "shape": local_shape,
+                        "size": round(max(4.0, pt_size * 1.25), 2),
+                        "spacing": spacing_px,
+                        "offset": round(off_pt * 1.333, 2),
+                        "rotate": angle_to_line,
+                        "angle": round(float(getattr(sl, "rotation", 0.0) or 0.0), 2),
+                        "color": local_stroke if local_shape == "line" else local_fill,
+                        "stroke_color": local_stroke,
+                        "stroke_width": round(max(0.8, local_stroke_w), 2),
+                        "opacity": round(max(local_fill_op if local_shape != "line" else 0.0, local_stroke_op), 3),
+                        "icon": "",
+                        "pixel_ratio": 2,
+                    }
+                )
+            else:
+                marker_shape = local_shape
+                marker_fill = local_fill
+                marker_fill_op = local_fill_op
+                marker_stroke = local_stroke
+                marker_stroke_w = local_stroke_w
+                marker_stroke_op = local_stroke_op
 
     if "point" in g_raw or (found_marker and "polygon" not in g_raw and "line" not in g_raw):
         return {
@@ -349,6 +397,10 @@ def extract_cim_symbol_dict(cim_sym: Any, geom_kind: str = "polygon") -> dict[st
         out["line_dash"] = top_stroke["dash"]
     if len(stroke_layers) > 1 or ("line" in g_raw and stroke_layers):
         out["stroke_layers"] = stroke_layers
+    if line_markers:
+        out["line_markers"] = line_markers
+        if not has_stroke:
+            out["has_stroke"] = True
     if fill_pattern:
         out["fill_pattern"] = fill_pattern
         out["pattern_color"] = pattern_color
@@ -605,20 +657,52 @@ def _sld_symbolizer_lines(
                     lines.append(f'            <se:SvgParameter name="stroke-dasharray">{dash}</se:SvgParameter>')
                 lines.append("          </se:Stroke>")
                 lines.append("        </se:LineSymbolizer>")
-            return lines
-        s_col = _xe(sym.get("stroke_color") or "#1E3A8A")
-        s_w = f"{max(0.5, float(sym.get('stroke_width', 2.0))):.2f}"
-        s_op = f"{_clamp(float(sym.get('stroke_opacity', 1.0)) * layer_opacity, 0.0, 1.0):.2f}"
-        lines.append("        <se:LineSymbolizer>")
-        lines.append("          <se:Stroke>")
-        lines.append(f'            <se:SvgParameter name="stroke">{s_col}</se:SvgParameter>')
-        lines.append(f'            <se:SvgParameter name="stroke-width">{s_w}</se:SvgParameter>')
-        lines.append(f'            <se:SvgParameter name="stroke-opacity">{s_op}</se:SvgParameter>')
-        if isinstance(sym.get("line_dash"), list) and len(sym["line_dash"]) >= 2:
-            dash = " ".join(f"{max(0.5, float(v)):.1f}" for v in sym["line_dash"])
-            lines.append(f'            <se:SvgParameter name="stroke-dasharray">{dash}</se:SvgParameter>')
-        lines.append("          </se:Stroke>")
-        lines.append("        </se:LineSymbolizer>")
+        elif sym.get("has_stroke", True) and float(sym.get("stroke_width", 2.0) or 0) > 0:
+            s_col = _xe(sym.get("stroke_color") or "#1E3A8A")
+            s_w = f"{max(0.5, float(sym.get('stroke_width', 2.0))):.2f}"
+            s_op = f"{_clamp(float(sym.get('stroke_opacity', 1.0)) * layer_opacity, 0.0, 1.0):.2f}"
+            lines.append("        <se:LineSymbolizer>")
+            lines.append("          <se:Stroke>")
+            lines.append(f'            <se:SvgParameter name="stroke">{s_col}</se:SvgParameter>')
+            lines.append(f'            <se:SvgParameter name="stroke-width">{s_w}</se:SvgParameter>')
+            lines.append(f'            <se:SvgParameter name="stroke-opacity">{s_op}</se:SvgParameter>')
+            if isinstance(sym.get("line_dash"), list) and len(sym["line_dash"]) >= 2:
+                dash = " ".join(f"{max(0.5, float(v)):.1f}" for v in sym["line_dash"])
+                lines.append(f'            <se:SvgParameter name="stroke-dasharray">{dash}</se:SvgParameter>')
+            lines.append("          </se:Stroke>")
+            lines.append("        </se:LineSymbolizer>")
+        for lm in sym.get("line_markers") or []:
+            lm_shape = str(lm.get("shape") or "circle").lower()
+            wkn = "shape://vertline" if lm_shape == "line" else ("shape://oarrow" if lm_shape == "arrow" else _xe(lm_shape))
+            lm_sz = f"{max(3.0, float(lm.get('size', 8.0))):.1f}"
+            lm_sp = f"{max(2.0, float(lm.get('spacing', 12.0))):.1f}"
+            lm_col = _xe(lm.get("stroke_color") if lm_shape == "line" else (lm.get("color") or "#0F172A"))
+            lm_sw = f"{max(0.5, float(lm.get('stroke_width', 1.0))):.2f}"
+            lm_op = f"{_clamp(float(lm.get('opacity', 1.0)) * layer_opacity, 0.0, 1.0):.2f}"
+            dash_on = "2" if lm_shape in ("line", "cross", "x") else lm_sz
+            lines.append("        <se:LineSymbolizer>")
+            lines.append("          <se:Stroke>")
+            lines.append("            <se:GraphicStroke>")
+            lines.append("              <se:Graphic>")
+            lines.append("                <se:Mark>")
+            lines.append(f"                  <se:WellKnownName>{wkn}</se:WellKnownName>")
+            if lm_shape not in ("line", "arrow", "cross", "x"):
+                lines.append("                  <se:Fill>")
+                lines.append(f'                    <se:SvgParameter name="fill">{lm_col}</se:SvgParameter>')
+                lines.append(f'                    <se:SvgParameter name="fill-opacity">{lm_op}</se:SvgParameter>')
+                lines.append("                  </se:Fill>")
+            lines.append("                  <se:Stroke>")
+            lines.append(f'                    <se:SvgParameter name="stroke">{lm_col}</se:SvgParameter>')
+            lines.append(f'                    <se:SvgParameter name="stroke-width">{lm_sw}</se:SvgParameter>')
+            lines.append(f'                    <se:SvgParameter name="stroke-opacity">{lm_op}</se:SvgParameter>')
+            lines.append("                  </se:Stroke>")
+            lines.append("                </se:Mark>")
+            lines.append(f"                <se:Size>{lm_sz}</se:Size>")
+            lines.append("              </se:Graphic>")
+            lines.append("            </se:GraphicStroke>")
+            lines.append(f'            <se:SvgParameter name="stroke-dasharray">{dash_on} {lm_sp}</se:SvgParameter>')
+            lines.append("          </se:Stroke>")
+            lines.append("        </se:LineSymbolizer>")
         return lines
 
     lines.append("        <se:PolygonSymbolizer>")

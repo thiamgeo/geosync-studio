@@ -436,9 +436,24 @@ def render_layout_export_js() -> str:
       }
     }
     if (gType.includes("line")) {
+      if (s.line_wave) {
+        ctx.save();
+        ctx.strokeStyle = hexToRgba(s.stroke_color || "#0C64FF", Number(s.stroke_opacity ?? 1.0));
+        ctx.lineWidth = Math.max(1.8, Math.min(5, Number(s.stroke_width || 1.6) * 1.4));
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        for (let sx = 0; sx <= w - 4; sx += 2) {
+          const wy = y + h / 2 + Math.sin((sx / Math.max(12, w / 3)) * Math.PI * 2) * (h * 0.24);
+          if (sx === 0) ctx.moveTo(x + 2 + sx, wy);
+          else ctx.lineTo(x + 2 + sx, wy);
+        }
+        ctx.stroke();
+        ctx.restore();
+        return;
+      }
       const passes = Array.isArray(s.stroke_layers) && s.stroke_layers.length
         ? s.stroke_layers
-        : [{ color: s.stroke_color || "#1E3A8A", width: s.stroke_width ?? 2.5, opacity: s.stroke_opacity ?? 1.0, dash: s.line_dash, cap: s.line_cap, join: s.line_join }];
+        : (s.has_stroke !== false ? [{ color: s.stroke_color || "#1E3A8A", width: s.stroke_width ?? 2.5, opacity: s.stroke_opacity ?? 1.0, dash: s.line_dash, cap: s.line_cap, join: s.line_join }] : []);
       for (const sl of passes) {
         const op = Number(sl.opacity ?? 1.0);
         if (op <= 0.001) continue;
@@ -454,6 +469,24 @@ def render_layout_export_js() -> str:
         ctx.moveTo(x + 2, y + h / 2);
         ctx.lineTo(x + w - 2, y + h / 2);
         ctx.stroke();
+        ctx.restore();
+      }
+      for (const lm of Array.isArray(s.line_markers) ? s.line_markers : []) {
+        const col = lm.stroke_color || lm.color || "#0F172A";
+        ctx.save();
+        ctx.strokeStyle = col;
+        ctx.fillStyle = col;
+        ctx.lineWidth = Math.max(1.6, Number(lm.stroke_width || 1.4));
+        ctx.lineCap = "round";
+        const ticks = [0.22, 0.5, 0.78];
+        for (const frac of ticks) {
+          const tx = x + 2 + (w - 4) * frac;
+          if (lm.shape === "line" || lm.kind === "hash") {
+            ctx.beginPath(); ctx.moveTo(tx, y + h * 0.22); ctx.lineTo(tx, y + h * 0.78); ctx.stroke();
+          } else {
+            ctx.beginPath(); ctx.arc(tx, y + h / 2, 4.5, 0, Math.PI * 2); ctx.fill();
+          }
+        }
         ctx.restore();
       }
       return;
@@ -704,6 +737,15 @@ def render_layout_export_js() -> str:
             imgPromises.push(loadDataImage(uri).then((im) => { imgCache.set(uri, im); }));
           }
         }
+        if (Array.isArray(s.line_markers)) {
+          for (const lm of s.line_markers) {
+            const lmUri = lm && lm.icon;
+            if (typeof lmUri === "string" && lmUri.startsWith("data:image/") && !imgCache.has(lmUri)) {
+              imgCache.set(lmUri, null);
+              imgPromises.push(loadDataImage(lmUri).then((im) => { imgCache.set(lmUri, im); }));
+            }
+          }
+        }
       }
     }
     if (imgPromises.length) await Promise.all(imgPromises);
@@ -850,30 +892,118 @@ def render_layout_export_js() -> str:
           }
         } else if (gType === "linestring" || gType === "multilinestring") {
           const lines = gType === "linestring" ? [geom.coordinates] : geom.coordinates;
-          const passes = Array.isArray(sym.stroke_layers) && sym.stroke_layers.length
-            ? sym.stroke_layers
-            : [{ color: sym.stroke_color || "#1E3A8A", width: sym.stroke_width ?? 2.0, opacity: sym.stroke_opacity ?? 1.0, dash: sym.line_dash, cap: sym.line_cap, join: sym.line_join }];
-          for (const sl of passes) {
-            const op = Number(sl.opacity ?? 1.0) * layerOp;
-            if (op <= 0.001) continue;
+          if (sym.line_wave) {
+            const wl = Math.max(10, Number(sym.wave_wavelength || 14) * 1.4);
+            const amp = Math.max(1.8, Number(sym.wave_amplitude || 2.4) * 1.4);
             ctx.save();
-            ctx.strokeStyle = hexToRgba(sl.color || "#1E3A8A", op);
-            ctx.lineWidth = Math.max(0.8, Number(sl.width ?? 2.0) * 1.35);
-            ctx.lineCap = sl.cap || "round";
-            ctx.lineJoin = sl.join || "round";
-            if (Array.isArray(sl.dash) && sl.dash.length >= 2) {
-              ctx.setLineDash(sl.dash.map((v) => Math.max(3, v * 3.5)));
-            }
-            ctx.beginPath();
+            ctx.strokeStyle = hexToRgba(sym.stroke_color || "#0C64FF", Number(sym.stroke_opacity ?? 1.0) * layerOp);
+            ctx.lineWidth = Math.max(1.3, Number(sym.stroke_width || 1.4) * 1.35);
+            ctx.lineCap = "round";
+            ctx.lineJoin = "round";
             for (const line of lines) {
-              line.forEach((coord, i) => {
-                const p = projectLngLat(coord[0], coord[1]);
-                if (i === 0) ctx.moveTo(p[0], p[1]);
-                else ctx.lineTo(p[0], p[1]);
-              });
+              const pts = line.map((c) => projectLngLat(c[0], c[1]));
+              if (pts.length < 2) continue;
+              ctx.beginPath();
+              ctx.moveTo(pts[0][0], pts[0][1]);
+              let dist = 0;
+              for (let i = 1; i < pts.length; i++) {
+                const x0 = pts[i - 1][0], y0 = pts[i - 1][1];
+                const x1 = pts[i][0], y1 = pts[i][1];
+                const seg = Math.hypot(x1 - x0, y1 - y0);
+                if (seg < 0.5) continue;
+                const nx = -(y1 - y0) / seg, ny = (x1 - x0) / seg;
+                const steps = Math.max(1, Math.ceil(seg / 3));
+                for (let s = 1; s <= steps; s++) {
+                  const t = s / steps;
+                  const off = Math.sin(((dist + seg * t) / wl) * Math.PI * 2) * amp;
+                  ctx.lineTo(x0 + (x1 - x0) * t + nx * off, y0 + (y1 - y0) * t + ny * off);
+                }
+                dist += seg;
+              }
+              ctx.stroke();
             }
-            ctx.stroke();
             ctx.restore();
+          } else {
+            const passes = Array.isArray(sym.stroke_layers) && sym.stroke_layers.length
+              ? sym.stroke_layers
+              : (sym.has_stroke !== false ? [{ color: sym.stroke_color || "#1E3A8A", width: sym.stroke_width ?? 2.0, opacity: sym.stroke_opacity ?? 1.0, dash: sym.line_dash, cap: sym.line_cap, join: sym.line_join }] : []);
+            for (const sl of passes) {
+              const op = Number(sl.opacity ?? 1.0) * layerOp;
+              if (op <= 0.001) continue;
+              ctx.save();
+              ctx.strokeStyle = hexToRgba(sl.color || "#1E3A8A", op);
+              ctx.lineWidth = Math.max(0.8, Number(sl.width ?? 2.0) * 1.35);
+              ctx.lineCap = sl.cap || "round";
+              ctx.lineJoin = sl.join || "round";
+              if (Array.isArray(sl.dash) && sl.dash.length >= 2) {
+                ctx.setLineDash(sl.dash.map((v) => Math.max(3, v * 3.5)));
+              }
+              ctx.beginPath();
+              for (const line of lines) {
+                line.forEach((coord, i) => {
+                  const p = projectLngLat(coord[0], coord[1]);
+                  if (i === 0) ctx.moveTo(p[0], p[1]);
+                  else ctx.lineTo(p[0], p[1]);
+                });
+              }
+              ctx.stroke();
+              ctx.restore();
+            }
+          }
+          if (Array.isArray(sym.line_markers) && sym.line_markers.length > 0) {
+            for (const line of lines) {
+              const pts = line.map((c) => projectLngLat(c[0], c[1]));
+              if (pts.length < 2) continue;
+              for (const lm of sym.line_markers) {
+                const spacing = Math.max(8, Number(lm.spacing || 12) * 1.4);
+                const sz = Math.max(5, Number(lm.size || 8) * 1.4);
+                const op = Number(lm.opacity ?? 1.0) * layerOp;
+                const col = lm.stroke_color || lm.color || "#0F172A";
+                const sw = Math.max(1.2, Number(lm.stroke_width || 1.2) * 1.35);
+                const mImg = lm.icon ? imgCache.get(lm.icon) : null;
+                const pr = Math.max(1, Number(lm.pixel_ratio || 2));
+                const extraRot = (Number(lm.angle || 0) * Math.PI) / 180;
+                let carry = spacing * 0.5;
+                for (let i = 1; i < pts.length; i++) {
+                  const x0 = pts[i - 1][0], y0 = pts[i - 1][1];
+                  const x1 = pts[i][0], y1 = pts[i][1];
+                  const dx = x1 - x0, dy = y1 - y0;
+                  const segLen = Math.hypot(dx, dy);
+                  if (segLen < 0.5) continue;
+                  const ang = Math.atan2(dy, dx);
+                  let d = carry;
+                  while (d <= segLen) {
+                    const t = d / segLen;
+                    const px = x0 + dx * t, py = y0 + dy * t;
+                    ctx.save();
+                    ctx.globalAlpha = op;
+                    ctx.translate(px, py);
+                    if (lm.rotate !== false) ctx.rotate(ang);
+                    if (mImg) {
+                      const iw = (mImg.naturalWidth || mImg.width) / pr * 1.35;
+                      const ih = (mImg.naturalHeight || mImg.height) / pr * 1.35;
+                      ctx.drawImage(mImg, -iw / 2, -ih / 2, iw, ih);
+                    } else {
+                      if (extraRot) ctx.rotate(extraRot);
+                      ctx.strokeStyle = col;
+                      ctx.fillStyle = lm.color || col;
+                      ctx.lineWidth = sw;
+                      ctx.lineCap = "round";
+                      if (lm.shape === "line" || lm.kind === "hash") {
+                        ctx.beginPath(); ctx.moveTo(0, -sz / 2); ctx.lineTo(0, sz / 2); ctx.stroke();
+                      } else if (lm.shape === "arrow") {
+                        ctx.beginPath(); ctx.moveTo(-sz * 0.4, -sz * 0.35); ctx.lineTo(sz * 0.4, 0); ctx.lineTo(-sz * 0.4, sz * 0.35); ctx.closePath(); ctx.fill();
+                      } else {
+                        ctx.beginPath(); ctx.arc(0, 0, sz / 2.2, 0, Math.PI * 2); ctx.fill();
+                      }
+                    }
+                    ctx.restore();
+                    d += spacing;
+                  }
+                  carry = d - segLen;
+                }
+              }
+            }
           }
         } else if (gType === "polygon" || gType === "multipolygon") {
           const polys = gType === "polygon" ? [geom.coordinates] : geom.coordinates;
@@ -930,6 +1060,62 @@ def render_layout_export_js() -> str:
                 ctx.setLineDash([]);
               }
               ctx.stroke();
+            }
+          }
+          if (Array.isArray(sym.line_markers) && sym.line_markers.length > 0) {
+            for (const poly of polys) {
+              for (const ring of poly) {
+                const pts = ring.map((c) => projectLngLat(c[0], c[1]));
+                if (pts.length < 2) continue;
+                for (const lm of sym.line_markers) {
+                  const spacing = Math.max(8, Number(lm.spacing || 12) * 1.4);
+                  const sz = Math.max(5, Number(lm.size || 8) * 1.4);
+                  const op = Number(lm.opacity ?? 1.0) * layerOp;
+                  const col = lm.stroke_color || lm.color || "#0F172A";
+                  const sw = Math.max(1.2, Number(lm.stroke_width || 1.2) * 1.35);
+                  const mImg = lm.icon ? imgCache.get(lm.icon) : null;
+                  const pr = Math.max(1, Number(lm.pixel_ratio || 2));
+                  const extraRot = (Number(lm.angle || 0) * Math.PI) / 180;
+                  let carry = spacing * 0.5;
+                  for (let i = 1; i < pts.length; i++) {
+                    const x0 = pts[i - 1][0], y0 = pts[i - 1][1];
+                    const x1 = pts[i][0], y1 = pts[i][1];
+                    const dx = x1 - x0, dy = y1 - y0;
+                    const segLen = Math.hypot(dx, dy);
+                    if (segLen < 0.5) continue;
+                    const ang = Math.atan2(dy, dx);
+                    let d = carry;
+                    while (d <= segLen) {
+                      const t = d / segLen;
+                      ctx.save();
+                      ctx.globalAlpha = op;
+                      ctx.translate(x0 + dx * t, y0 + dy * t);
+                      if (lm.rotate !== false) ctx.rotate(ang);
+                      if (mImg) {
+                        const iw = (mImg.naturalWidth || mImg.width) / pr * 1.35;
+                        const ih = (mImg.naturalHeight || mImg.height) / pr * 1.35;
+                        ctx.drawImage(mImg, -iw / 2, -ih / 2, iw, ih);
+                      } else {
+                        if (extraRot) ctx.rotate(extraRot);
+                        ctx.strokeStyle = col;
+                        ctx.fillStyle = lm.color || col;
+                        ctx.lineWidth = sw;
+                        ctx.lineCap = "round";
+                        if (lm.shape === "line" || lm.kind === "hash") {
+                          ctx.beginPath(); ctx.moveTo(0, -sz / 2); ctx.lineTo(0, sz / 2); ctx.stroke();
+                        } else if (lm.shape === "arrow") {
+                          ctx.beginPath(); ctx.moveTo(-sz * 0.4, -sz * 0.35); ctx.lineTo(sz * 0.4, 0); ctx.lineTo(-sz * 0.4, sz * 0.35); ctx.closePath(); ctx.fill();
+                        } else {
+                          ctx.beginPath(); ctx.arc(0, 0, sz / 2.2, 0, Math.PI * 2); ctx.fill();
+                        }
+                      }
+                      ctx.restore();
+                      d += spacing;
+                    }
+                    carry = d - segLen;
+                  }
+                }
+              }
             }
           }
           ctx.restore();

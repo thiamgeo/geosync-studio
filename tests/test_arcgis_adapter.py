@@ -470,6 +470,53 @@ class TestArcGISAdapter(unittest.TestCase):
         self.assertIn('type="values"', uv_ras_sld)
         self.assertIn("<se:Opacity>0.85</se:Opacity>", uv_ras_sld)
 
+    def test_cim_line_markers_extract_and_emit_graphic_stroke_sld(self) -> None:
+        line_cim = SimpleNamespace(
+            renderer=CIMSimpleRenderer(
+                symbol=SimpleNamespace(
+                    symbol=SimpleNamespace(
+                        symbolLayers=[
+                            SimpleNamespace(
+                                __class__=type("CIMSolidStroke", (), {}),
+                            )
+                        ]
+                    )
+                )
+            )
+        )
+        # Use concrete CIM marker class with markerPlacement along line
+        CIMVectorMarker = type("CIMVectorMarker", (), {})
+        CIMPlacement = type("CIMMarkerPlacementAlongLineSameSize", (), {})
+        CIMSolidStroke = type("CIMSolidStroke", (), {})
+        vm = CIMVectorMarker()
+        vm.enable = True
+        vm.size = 6.0
+        vm.rotation = 0.0
+        vm.markerPlacement = CIMPlacement()
+        vm.markerPlacement.placementTemplate = [10.0]
+        vm.markerPlacement.offset = 0.0
+        vm.markerPlacement.angleToLine = True
+        mg_geom = SimpleNamespace(paths=[[[0, -3], [0, 3]]])
+        mg_sl = CIMSolidStroke()
+        mg_sl.enable = True
+        mg_sl.width = 1.0
+        mg_sl.color = _rgb(0, 0, 0, 100)
+        mg_sym = SimpleNamespace(symbolLayers=[mg_sl])
+        vm.markerGraphics = [SimpleNamespace(geometry=mg_geom, symbol=mg_sym)]
+        base_stroke = CIMSolidStroke()
+        base_stroke.enable = True
+        base_stroke.width = 1.0
+        base_stroke.color = _rgb(0, 0, 0, 100)
+        line_sym = SimpleNamespace(symbolLayers=[vm, base_stroke])
+        sym_dict = arcgis_adapter.extract_cim_symbol_dict(line_sym, "line")
+        self.assertEqual(len(sym_dict["line_markers"]), 1)
+        self.assertEqual(sym_dict["line_markers"][0]["shape"], "line")
+        sld_xml = arcgis_adapter.style_dict_to_sld({"renderer": "single", "symbol": sym_dict}, "rail", "line")
+        ET.fromstring(sld_xml)
+        self.assertIn("<se:GraphicStroke>", sld_xml)
+        self.assertIn("shape://vertline", sld_xml)
+        self.assertIn('name="stroke-dasharray"', sld_xml)
+
 
 if __name__ == "__main__":
     unittest.main()

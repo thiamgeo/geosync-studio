@@ -876,6 +876,66 @@ class TestWebGISBuilder(unittest.TestCase):
                 self.assertIn("maxPointRadius", app_js)
                 self.assertIn("calcBlockPointScale", app_js)
 
+    def test_line_markers_wave_and_per_signature_dash_support(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            gj = tmp / "routes.geojson"
+            gj.write_text('{"type":"FeatureCollection","features":[]}', encoding="utf-8")
+            layers = [
+                WebGISLayerConfig(
+                    id="r1",
+                    name="Routes",
+                    published_name="routes",
+                    mode="geojson",
+                    geometry_type="line",
+                    style={
+                        "renderer": "categorized",
+                        "field": "fonction",
+                        "categories": [
+                            {
+                                "value": "Chemin de fer",
+                                "label": "Chemin de fer",
+                                "symbol": {
+                                    "stroke_layers": [{"color": "#000000", "width": 1.4, "opacity": 1.0, "dash": None, "cap": "round", "join": "round", "offset": 0.0}],
+                                    "line_markers": [{"kind": "marker", "shape": "line", "size": 8.4, "spacing": 11.3, "rotate": True, "angle": 0.0, "color": "#000000", "stroke_color": "#000000", "stroke_width": 1.0, "opacity": 1.0, "icon": "", "pixel_ratio": 2}],
+                                    "line_wave": False,
+                                },
+                            },
+                            {
+                                "value": "Digues",
+                                "label": "Digues",
+                                "symbol": {
+                                    "stroke_color": "#0C64FF",
+                                    "stroke_width": 1.3,
+                                    "stroke_opacity": 1.0,
+                                    "line_wave": True,
+                                    "wave_wavelength": 14.0,
+                                    "wave_amplitude": 2.4,
+                                },
+                            },
+                        ],
+                        "symbol": {"stroke_color": "#000000", "stroke_width": 1.4, "stroke_opacity": 1.0},
+                    },
+                )
+            ]
+            ml_dir = WebGISBuilder().build(
+                WebGISProjectConfig(title="Rail & Wave ML", mode="standalone", engine="maplibre", layers=layers),
+                tmp / "ml",
+                geojson_sources={"routes": gj},
+            )
+            ml_app = (ml_dir / "app.js").read_text(encoding="utf-8")
+            for tok in ("ensureLineMarkerIconImage", "collectRendererBranches", "addLineMarkerSymbolLayers", "markerLayerBaseOp", "symbol-placement"):
+                self.assertIn(tok, ml_app)
+
+            lf_dir = WebGISBuilder().build(
+                WebGISProjectConfig(title="Rail & Wave LF", mode="standalone", engine="leaflet", layers=layers),
+                tmp / "lf",
+                geojson_sources={"routes": gj},
+            )
+            lf_app = (lf_dir / "app.js").read_text(encoding="utf-8")
+            for tok in ("drawLeafletLineDecorations", "walkScreenPolyline", "scheduleDecorationRedraw", "_geosyncPassIdx"):
+                self.assertIn(tok, lf_app)
+
 
 if __name__ == "__main__":
     unittest.main()

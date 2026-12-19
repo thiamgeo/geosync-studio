@@ -357,6 +357,40 @@ class TestStyleEngine(unittest.TestCase):
         self.assertIn("<se:Name>geonode:sites_thies</se:Name>", aligned)
         self.assertIn("<ogc:PropertyName>nom_dept</ogc:PropertyName>", aligned)
 
+    def test_graphic_stroke_gap_converted_to_dasharray_and_line_fill_stripped(self) -> None:
+        raw_sld = """<?xml version="1.0" encoding="UTF-8"?>
+<StyledLayerDescriptor xmlns="http://www.opengis.net/sld" xmlns:se="http://www.opengis.net/se" xmlns:ogc="http://www.opengis.net/ogc" version="1.1.0">
+  <NamedLayer>
+    <se:Name>routes</se:Name>
+    <UserStyle>
+      <se:FeatureTypeStyle>
+        <se:Rule>
+          <se:Name>Chemin de fer</se:Name>
+          <se:LineSymbolizer>
+            <se:Stroke>
+              <se:GraphicStroke>
+                <se:Graphic>
+                  <se:Mark>
+                    <se:WellKnownName>shape://vertline</se:WellKnownName>
+                    <se:Fill><se:SvgParameter name="fill">#ff0000</se:SvgParameter></se:Fill>
+                    <se:Stroke><se:SvgParameter name="stroke">#000000</se:SvgParameter></se:Stroke>
+                  </se:Mark>
+                  <se:Size>9</se:Size>
+                </se:Graphic>
+                <se:Gap><ogc:Literal>11</ogc:Literal></se:Gap>
+              </se:GraphicStroke>
+            </se:Stroke>
+          </se:LineSymbolizer>
+        </se:Rule>
+      </se:FeatureTypeStyle>
+    </UserStyle>
+  </NamedLayer>
+</StyledLayerDescriptor>"""
+        prep = StyleEngine().prepare_sld(raw_sld, "routes")
+        self.assertNotIn("<se:Gap>", prep.sld_xml)
+        self.assertNotIn("#ff0000", prep.sld_xml)
+        self.assertIn('name="stroke-dasharray">2 11<', prep.sld_xml)
+
 
 if __name__ == "__main__":
     unittest.main()

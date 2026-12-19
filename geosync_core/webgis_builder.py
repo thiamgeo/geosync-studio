@@ -2885,6 +2885,7 @@ html[data-theme="floating"] .info-popover { top: 76px; }
 
   const strokeLayerBaseOp = new Map();
   const strokeLayerPassMap = new Map();
+  const markerLayerBaseOp = new Map();
 
   function strokePassLayerEntry(sym, passIdx) {
     if (!sym || !Array.isArray(sym.stroke_layers) || sym.stroke_layers.length === 0) {
@@ -2982,6 +2983,25 @@ html[data-theme="floating"] .info-popover { top: 76px; }
                 }
               })
             );
+          }
+        }
+        if (Array.isArray(s.line_markers)) {
+          for (const lm of s.line_markers) {
+            if (lm && typeof lm.icon === "string" && lm.icon.startsWith("data:image/png;base64,")) {
+              const id = "qlm_" + hashStringKey(lm.icon);
+              if (!queued.has(id) && !map.hasImage(id)) {
+                queued.add(id);
+                const uri = lm.icon;
+                const pr = Math.max(1, Number(lm.pixel_ratio || 2));
+                tasks.push(
+                  decodeDataUriToRgba(uri).then((rgba) => {
+                    if (rgba && !map.hasImage(id)) {
+                      map.addImage(id, rgba, { pixelRatio: pr });
+                    }
+                  })
+                );
+              }
+            }
           }
         }
       }
@@ -3274,91 +3294,330 @@ html[data-theme="floating"] .info-popover { top: 76px; }
     return [];
   }
 
+  function ensureLineMarkerIconImage(lm) {
+    const m = lm || {};
+    if (typeof m.icon === "string" && m.icon.startsWith("data:image/png;base64,")) {
+      const nativeId = "qlm_" + hashStringKey(m.icon);
+      if (map.hasImage(nativeId)) return nativeId;
+    }
+    const shape = String(m.shape || "line").toLowerCase();
+    const sz = Math.max(4, Math.min(28, Number(m.size || 8)));
+    const sw = Math.max(1.0, Math.min(5, Number(m.stroke_width || 1.2)));
+    const ang = Number(m.angle || 0);
+    const col = String(m.stroke_color || m.color || "#0F172A");
+    const fillCol = String(m.color || col);
+    const iconId = (
+      "lwm_" + shape + "_" + fillCol.replace(/[^a-zA-Z0-9]/g, "") + "_" +
+      col.replace(/[^a-zA-Z0-9]/g, "") + "_s" + Math.round(sz * 10) +
+      "_w" + Math.round(sw * 10) + "_a" + Math.round(ang)
+    );
+    if (map.hasImage(iconId)) return iconId;
+
+    const pxScale = 2;
+    let cw = Math.max(16, Math.ceil((sz + sw + 4) * pxScale));
+    let ch = cw;
+    if (shape === "wave") {
+      const wl = Math.max(10, Math.min(28, Number(m.wavelength || 14)));
+      const amp = Math.max(1.5, Math.min(6, Number(m.amplitude || 2.4)));
+      cw = Math.ceil(wl * pxScale);
+      ch = Math.ceil((amp * 2 + sw + 4) * pxScale);
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = cw;
+    canvas.height = ch;
+    const ctx = canvas.getContext("2d");
+    const cx = cw / 2;
+    const cy = ch / 2;
+    const r = (sz / 2) * pxScale;
+    ctx.clearRect(0, 0, cw, ch);
+    ctx.save();
+    ctx.translate(cx, cy);
+    if (shape !== "wave" && Math.abs(ang) > 0.1) {
+      ctx.rotate((ang * Math.PI) / 180);
+    }
+    ctx.strokeStyle = col;
+    ctx.fillStyle = fillCol;
+    ctx.lineWidth = sw * pxScale;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    if (shape === "line") {
+      ctx.beginPath();
+      ctx.moveTo(0, -r);
+      ctx.lineTo(0, r);
+      ctx.stroke();
+    } else if (shape === "wave") {
+      const ampPx = Math.max(1.5, Math.min(6, Number(m.amplitude || 2.4))) * pxScale;
+      ctx.beginPath();
+      for (let x = 0; x <= cw; x += 2) {
+        const y = Math.sin((x / cw) * Math.PI * 2) * ampPx;
+        if (x === 0) ctx.moveTo(x - cx, y);
+        else ctx.lineTo(x - cx, y);
+      }
+      ctx.stroke();
+    } else if (shape === "arrow") {
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.7, -r * 0.65);
+      ctx.lineTo(r * 0.7, 0);
+      ctx.lineTo(-r * 0.7, r * 0.65);
+      ctx.closePath();
+      ctx.fill();
+    } else if (shape === "square") {
+      ctx.fillRect(-r, -r, r * 2, r * 2);
+      ctx.strokeRect(-r, -r, r * 2, r * 2);
+    } else if (shape === "diamond") {
+      ctx.beginPath();
+      ctx.moveTo(0, -r); ctx.lineTo(r, 0); ctx.lineTo(0, r); ctx.lineTo(-r, 0); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+    } else if (shape === "triangle") {
+      ctx.beginPath();
+      ctx.moveTo(0, -r); ctx.lineTo(r * 0.9, r * 0.8); ctx.lineTo(-r * 0.9, r * 0.8); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+    } else if (shape === "cross") {
+      ctx.beginPath(); ctx.moveTo(-r, 0); ctx.lineTo(r, 0); ctx.moveTo(0, -r); ctx.lineTo(0, r); ctx.stroke();
+    } else if (shape === "x") {
+      const d = r * 0.75;
+      ctx.beginPath(); ctx.moveTo(-d, -d); ctx.lineTo(d, d); ctx.moveTo(d, -d); ctx.lineTo(-d, d); ctx.stroke();
+    } else {
+      ctx.beginPath(); ctx.arc(0, 0, r * 0.85, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+    const imgData = ctx.getImageData(0, 0, cw, ch);
+    map.addImage(iconId, imgData, { pixelRatio: pxScale });
+    return iconId;
+  }
+
+  function collectRendererBranches(layer) {
+    const st = layer.style || {};
+    const defSym = st.default_symbol || st.symbol || {};
+    if (st.renderer === "categorized" && st.field && Array.isArray(st.categories) && st.categories.length > 0) {
+      const valExpr = ["to-string", ["coalesce", ["get", st.field], ""]];
+      return st.categories.map((cat) => ({
+        filter: ["==", valExpr, String(cat.value ?? "")],
+        sym: cat.symbol || defSym,
+      }));
+    }
+    if (st.renderer === "graduated" && st.field && Array.isArray(st.ranges) && st.ranges.length > 0) {
+      const valExpr = ["to-number", ["get", st.field]];
+      return st.ranges.map((rng, idx) => ({
+        filter: ["all", ["has", st.field], idx === 0 ? [">=", valExpr, Number(rng.lower)] : [">", valExpr, Number(rng.lower)], ["<=", valExpr, Number(rng.upper)]],
+        sym: rng.symbol || defSym,
+      }));
+    }
+    if (st.renderer === "rule_based" && Array.isArray(st.rules) && st.rules.length > 0) {
+      const nonElse = st.rules.filter((r) => !r.is_else && Array.isArray(r.filter));
+      const out = [];
+      for (const r of st.rules) {
+        if (r.is_else || !Array.isArray(r.filter)) {
+          if (nonElse.length > 0) {
+            out.push({ filter: ["!", ["any", ...nonElse.map((nr) => nr.filter)]], sym: r.symbol || defSym });
+          } else {
+            out.push({ filter: null, sym: r.symbol || defSym });
+          }
+        } else {
+          out.push({ filter: r.filter, sym: r.symbol || defSym });
+        }
+      }
+      return out;
+    }
+    return [{ filter: null, sym: st.symbol || defSym }];
+  }
+
+  function combineAndFilter(baseF, extraF) {
+    if (!baseF && !extraF) return null;
+    if (!baseF) return extraF;
+    if (!extraF) return baseF;
+    return ["all", baseF, extraF];
+  }
+
+  function addLineMarkerSymbolLayers(baseId, srcId, filterExpr, vis, opacity, sym, createdIds, keySuffix) {
+    const markers = Array.isArray(sym && sym.line_markers) ? sym.line_markers.slice() : [];
+    if (sym && sym.line_wave && markers.length === 0) {
+      const wl = Math.max(10, Math.min(28, Number(sym.wave_wavelength || 14)));
+      markers.push({
+        kind: "wave",
+        shape: "wave",
+        wavelength: wl,
+        amplitude: Number(sym.wave_amplitude || 2.4),
+        size: 8,
+        spacing: wl,
+        rotate: true,
+        angle: 0,
+        color: sym.stroke_color || "#0C64FF",
+        stroke_color: sym.stroke_color || "#0C64FF",
+        stroke_width: Math.max(1.0, Math.min(3.5, Number(sym.stroke_width || 1.4))),
+        opacity: typeof sym.stroke_opacity === "number" ? sym.stroke_opacity : 1.0,
+        icon: "",
+        pixel_ratio: 2,
+      });
+    }
+    markers.forEach((lm, mIdx) => {
+      const mId = baseId + "_lm" + keySuffix + "_" + mIdx;
+      const iconId = ensureLineMarkerIconImage(lm);
+      const spacing = Math.max(4, Math.round(Number(lm.spacing || 14)));
+      const baseOp = typeof lm.opacity === "number" ? lm.opacity : 1.0;
+      const layout = {
+        visibility: vis,
+        "symbol-placement": "line",
+        "symbol-spacing": spacing,
+        "icon-image": iconId,
+        "icon-rotation-alignment": lm.rotate === false ? "viewport" : "map",
+        "icon-pitch-alignment": "map",
+        "icon-allow-overlap": true,
+        "icon-ignore-placement": true,
+      };
+      const cfg = {
+        id: mId,
+        type: "symbol",
+        source: srcId,
+        layout: layout,
+        paint: {
+          "icon-opacity": Math.max(0, Math.round(baseOp * opacity * 1000) / 1000),
+        },
+      };
+      if (filterExpr) {
+        cfg.filter = filterExpr;
+        layerBaseFilters.set(mId, filterExpr);
+      }
+      map.addLayer(cfg);
+      markerLayerBaseOp.set(mId, baseOp);
+      createdIds.push(mId);
+    });
+  }
+
   function addStrokeLayers(baseId, srcId, filterExpr, vis, opacity, layer, strokeCol, strokeWidthExpr, strokeOpExpr, dashArr, lineCap, lineJoin, createdIds) {
     const st = layer.style || {};
     const sym = st.symbol || {};
-    if (st.renderer === "single" && Array.isArray(sym.stroke_layers) && sym.stroke_layers.length > 1) {
-      sym.stroke_layers.forEach((sl, sIdx) => {
-        const sId = sym.stroke_layers.length > 1 ? (baseId + "_s" + sIdx) : baseId;
-        const baseOp = typeof sl.opacity === "number" ? sl.opacity : 1.0;
-        const paint = {
-          "line-color": sl.color || "#0F172A",
-          "line-width": typeof sl.width === "number" ? sl.width : 1.5,
-          "line-opacity": Math.max(0, Math.round(baseOp * opacity * 1000) / 1000)
-        };
-        if (Array.isArray(sl.dash) && sl.dash.length >= 2 && sl.dash.some((v) => v > 0)) {
-          paint["line-dasharray"] = sl.dash;
-        }
-        if (typeof sl.offset === "number" && Math.abs(sl.offset) > 0.01) {
-          paint["line-offset"] = sl.offset;
-        }
-        const cfg = {
-          id: sId,
-          type: "line",
-          source: srcId,
-          layout: { visibility: vis, "line-join": sl.join || "round", "line-cap": sl.cap || "round" },
-          paint: paint
-        };
-        if (filterExpr) {
-          cfg.filter = filterExpr;
-          layerBaseFilters.set(sId, filterExpr);
-        }
-        map.addLayer(cfg);
-        strokeLayerBaseOp.set(sId, baseOp);
-        createdIds.push(sId);
-      });
-      return;
-    }
-    const allSyms = collectLayerSymbols(layer);
-    const maxPasses = Math.min(3, allSyms.reduce((acc, s) => Math.max(acc, Array.isArray(s && s.stroke_layers) ? s.stroke_layers.length : 0), 0));
-    if (st.renderer !== "single" && maxPasses > 1) {
-      for (let pIdx = 0; pIdx < maxPasses; pIdx++) {
-        const pId = baseId + "_p" + pIdx;
-        const pColor = symExprForLayer(layer, (s) => {
-          const sl = strokePassLayerEntry(s, pIdx);
-          return sl ? (sl.color || "#0F172A") : ((s && s.stroke_color) || "#0F172A");
-        }, "#0F172A");
-        const pWidth = symExprForLayer(layer, (s) => {
-          const sl = strokePassLayerEntry(s, pIdx);
-          return sl && typeof sl.width === "number" ? sl.width : 0;
-        }, 0);
-        const pOp = strokePassOpacityExpr(layer, pIdx, opacity);
-        const cfg = {
-          id: pId,
-          type: "line",
-          source: srcId,
-          layout: { visibility: vis, "line-join": lineJoin, "line-cap": lineCap },
-          paint: { "line-color": pColor, "line-width": pWidth, "line-opacity": pOp }
-        };
-        if (filterExpr) {
-          cfg.filter = filterExpr;
-          layerBaseFilters.set(pId, filterExpr);
-        }
-        map.addLayer(cfg);
-        strokeLayerPassMap.set(pId, pIdx);
-        createdIds.push(pId);
+    if (st.renderer === "single") {
+      const passes = Array.isArray(sym.stroke_layers) && sym.stroke_layers.length
+        ? sym.stroke_layers
+        : (sym.has_stroke !== false && !sym.line_wave && Number(sym.stroke_width ?? 1.5) > 0
+            ? [{ color: sym.stroke_color || "#0F172A", width: typeof sym.stroke_width === "number" ? sym.stroke_width : 1.5, opacity: typeof sym.stroke_opacity === "number" ? sym.stroke_opacity : 1.0, dash: dashArr, cap: lineCap, join: lineJoin, offset: 0 }]
+            : []);
+      if (!sym.line_wave) {
+        passes.forEach((sl, sIdx) => {
+          const sId = passes.length > 1 ? (baseId + "_s" + sIdx) : baseId;
+          const baseOp = typeof sl.opacity === "number" ? sl.opacity : 1.0;
+          const paint = {
+            "line-color": sl.color || "#0F172A",
+            "line-width": typeof sl.width === "number" ? sl.width : 1.5,
+            "line-opacity": Math.max(0, Math.round(baseOp * opacity * 1000) / 1000)
+          };
+          if (Array.isArray(sl.dash) && sl.dash.length >= 2 && sl.dash.some((v) => v > 0)) {
+            paint["line-dasharray"] = sl.dash;
+          }
+          if (typeof sl.offset === "number" && Math.abs(sl.offset) > 0.01) {
+            paint["line-offset"] = sl.offset;
+          }
+          const cfg = {
+            id: sId,
+            type: "line",
+            source: srcId,
+            layout: { visibility: vis, "line-join": sl.join || "round", "line-cap": sl.cap || "round" },
+            paint: paint
+          };
+          if (filterExpr) {
+            cfg.filter = filterExpr;
+            layerBaseFilters.set(sId, filterExpr);
+          }
+          map.addLayer(cfg);
+          strokeLayerBaseOp.set(sId, baseOp);
+          createdIds.push(sId);
+        });
       }
+      addLineMarkerSymbolLayers(baseId, srcId, filterExpr, vis, opacity, sym, createdIds, "0");
       return;
     }
-    const paint = {
-      "line-color": strokeCol,
-      "line-width": strokeWidthExpr,
-      "line-opacity": strokeOpExpr
-    };
-    if (dashArr) paint["line-dasharray"] = dashArr;
-    const cfg = {
-      id: baseId,
-      type: "line",
-      source: srcId,
-      layout: { visibility: vis, "line-join": lineJoin, "line-cap": lineCap },
-      paint: paint
-    };
-    if (filterExpr) {
-      cfg.filter = filterExpr;
-      layerBaseFilters.set(baseId, filterExpr);
+
+    // Non-single renderers: group each pass by exact (dash, offset, cap, join) signature
+    const branches = collectRendererBranches(layer);
+    const maxPasses = Math.min(4, branches.reduce((acc, br) => {
+      const s = br.sym || {};
+      const cnt = Array.isArray(s.stroke_layers) && s.stroke_layers.length
+        ? s.stroke_layers.length
+        : (s.has_stroke !== false && Number(s.stroke_width ?? 1.5) > 0 ? 1 : 0);
+      return Math.max(acc, cnt);
+    }, 0));
+
+    for (let pIdx = 0; pIdx < maxPasses; pIdx++) {
+      const groups = new Map();
+      for (const br of branches) {
+        const s = br.sym || {};
+        if (s.line_wave) continue;
+        const sl = strokePassLayerEntry(s, pIdx);
+        if (!sl || Number(sl.width ?? 0) <= 0 || Number(sl.opacity ?? 1) <= 0.001) continue;
+        const dash = Array.isArray(sl.dash) && sl.dash.length >= 2 && sl.dash.some((v) => v > 0) ? sl.dash : null;
+        const off = typeof sl.offset === "number" && Math.abs(sl.offset) > 0.01 ? Math.round(sl.offset * 100) / 100 : 0;
+        const cap = sl.cap || lineCap || "round";
+        const join = sl.join || lineJoin || "round";
+        const sig = JSON.stringify([dash, off, cap, join]);
+        if (!groups.has(sig)) {
+          groups.set(sig, { dash, off, cap, join, items: [] });
+        }
+        groups.get(sig).items.push({ filter: br.filter, sl });
+      }
+      let gIdx = 0;
+      for (const grp of groups.values()) {
+        const subId = baseId + "_p" + pIdx + "_g" + gIdx;
+        gIdx += 1;
+        const colorExpr = ["case"];
+        const widthExpr = ["case"];
+        const opExpr = ["case"];
+        const allFilters = [];
+        for (const it of grp.items) {
+          if (it.filter) {
+            colorExpr.push(it.filter, it.sl.color || "#0F172A");
+            widthExpr.push(it.filter, typeof it.sl.width === "number" ? it.sl.width : 1.5);
+            opExpr.push(it.filter, Math.max(0, Math.round(Number(it.sl.opacity ?? 1.0) * opacity * 1000) / 1000));
+            allFilters.push(it.filter);
+          }
+        }
+        const firstSl = grp.items[0].sl;
+        const paint = {};
+        if (allFilters.length === grp.items.length && allFilters.length > 0) {
+          colorExpr.push(firstSl.color || "#0F172A");
+          widthExpr.push(typeof firstSl.width === "number" ? firstSl.width : 1.5);
+          opExpr.push(Math.max(0, Math.round(Number(firstSl.opacity ?? 1.0) * opacity * 1000) / 1000));
+          paint["line-color"] = colorExpr;
+          paint["line-width"] = widthExpr;
+          paint["line-opacity"] = opExpr;
+        } else {
+          paint["line-color"] = firstSl.color || "#0F172A";
+          paint["line-width"] = typeof firstSl.width === "number" ? firstSl.width : 1.5;
+          paint["line-opacity"] = Math.max(0, Math.round(Number(firstSl.opacity ?? 1.0) * opacity * 1000) / 1000);
+        }
+        if (grp.dash) paint["line-dasharray"] = grp.dash;
+        if (grp.off !== 0) paint["line-offset"] = grp.off;
+
+        const grpFilter = allFilters.length === 1
+          ? allFilters[0]
+          : (allFilters.length > 1 ? ["any", ...allFilters] : null);
+        const combinedF = combineAndFilter(filterExpr, grpFilter);
+        const cfg = {
+          id: subId,
+          type: "line",
+          source: srcId,
+          layout: { visibility: vis, "line-join": grp.join, "line-cap": grp.cap },
+          paint: paint,
+        };
+        if (combinedF) {
+          cfg.filter = combinedF;
+          layerBaseFilters.set(subId, combinedF);
+        }
+        map.addLayer(cfg);
+        strokeLayerPassMap.set(subId, pIdx);
+        createdIds.push(subId);
+      }
     }
-    map.addLayer(cfg);
-    createdIds.push(baseId);
+
+    // Add per-category/range/rule line_markers (e.g. Chemin de fer sleepers) and wave symbols (e.g. Digues)
+    branches.forEach((br, bIdx) => {
+      const s = br.sym || {};
+      if ((Array.isArray(s.line_markers) && s.line_markers.length > 0) || s.line_wave) {
+        const combinedF = combineAndFilter(filterExpr, br.filter);
+        addLineMarkerSymbolLayers(baseId, srcId, combinedF, vis, opacity, s, createdIds, String(bIdx));
+      }
+    });
   }
 
   function addGeoJsonPartToMap(layer, srcId, idSuffix, vis, opacity, createdIds) {
@@ -3686,6 +3945,8 @@ html[data-theme="floating"] .info-popover { top: 76px; }
       } else if (mLyr.type === "circle") {
         map.setPaintProperty(id, "circle-opacity", numExprForLayer(layer, "fill_opacity", 1.0, opacity));
         map.setPaintProperty(id, "circle-stroke-opacity", numExprForLayer(layer, "stroke_opacity", 1.0, opacity));
+      } else if (mLyr.type === "symbol" && markerLayerBaseOp.has(id)) {
+        map.setPaintProperty(id, "icon-opacity", Math.max(0, Math.round(markerLayerBaseOp.get(id) * opacity * 1000) / 1000));
       } else if (mLyr.type === "symbol" && id.endsWith("_pts")) {
         map.setPaintProperty(id, "icon-opacity", opacity);
       }
@@ -3765,9 +4026,14 @@ html[data-theme="floating"] .info-popover { top: 76px; }
     }
 
     function renderLineSvgHtml(s) {
+      if (s.line_wave) {
+        const col = escapeHtml(s.stroke_color || "#0C64FF");
+        const sw = Math.max(1.2, Math.min(3.5, Number(s.stroke_width || 1.5)));
+        return '<span class="legend-svg-slot" style="width:26px;"><svg width="26" height="14" viewBox="0 0 26 14" aria-hidden="true"><path d="M1,7 Q4,2 7,7 T13,7 T19,7 T25,7" fill="none" stroke="' + col + '" stroke-width="' + sw.toFixed(1) + '" stroke-linecap="round"/></svg></span>';
+      }
       const passes = Array.isArray(s.stroke_layers) && s.stroke_layers.length
         ? s.stroke_layers
-        : [{ color: s.stroke_color || "#1E3A8A", width: s.stroke_width ?? 2, opacity: s.stroke_opacity ?? 1, dash: s.line_dash, cap: s.line_cap }];
+        : (s.has_stroke !== false ? [{ color: s.stroke_color || "#1E3A8A", width: s.stroke_width ?? 2, opacity: s.stroke_opacity ?? 1, dash: s.line_dash, cap: s.line_cap }] : []);
       const segs = passes.map((sl) => {
         const op = Math.max(0, Math.min(1, Number(sl.opacity ?? 1)));
         if (op <= 0.001) return "";
@@ -3777,7 +4043,15 @@ html[data-theme="floating"] .info-popover { top: 76px; }
           : "";
         return '<line x1="1" y1="7" x2="25" y2="7" stroke="' + escapeHtml(sl.color || "#1E3A8A") + '" stroke-width="' + sw.toFixed(1) + '" stroke-opacity="' + op.toFixed(2) + '" stroke-linecap="' + escapeHtml(sl.cap || "round") + '"' + dashAttr + '/>';
       }).join("");
-      return '<span class="legend-svg-slot" style="width:26px;"><svg width="26" height="14" viewBox="0 0 26 14" aria-hidden="true">' + segs + '</svg></span>';
+      const lmSegs = (Array.isArray(s.line_markers) ? s.line_markers : []).map((lm) => {
+        const col = escapeHtml(lm.stroke_color || lm.color || "#0F172A");
+        const sw = Math.max(1.0, Math.min(2.5, Number(lm.stroke_width || 1.2)));
+        if (lm.shape === "line" || lm.kind === "hash") {
+          return [6, 13, 20].map((tx) => '<line x1="' + tx + '" y1="3" x2="' + tx + '" y2="11" stroke="' + col + '" stroke-width="' + sw.toFixed(1) + '" stroke-linecap="round"/>').join("");
+        }
+        return [7, 19].map((tx) => '<circle cx="' + tx + '" cy="7" r="2.2" fill="' + col + '"/>').join("");
+      }).join("");
+      return '<span class="legend-svg-slot" style="width:26px;"><svg width="26" height="14" viewBox="0 0 26 14" aria-hidden="true">' + segs + lmSegs + '</svg></span>';
     }
 
     const layerSyms = [];

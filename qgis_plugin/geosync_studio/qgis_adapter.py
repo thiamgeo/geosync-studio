@@ -1513,6 +1513,234 @@ def _read_symbol_layer_color(sl, prop_keys: tuple[str, ...], fallback_hex: str, 
     return fallback_hex, 1.0
 
 
+def _render_line_marker_icon(sub_symbol) -> tuple[str, int]:
+    """Render a QGIS MarkerLine sub-symbol cleanly at 2x HiDPI with centered anchor."""
+    try:
+        if sub_symbol is None:
+            return "", 2
+        sub_layers = _flatten_enabled_symbol_layers(sub_symbol)
+        if not sub_layers:
+            return "", 2
+        return _render_marker_icon(sub_symbol, sub_layers)
+    except Exception as exc:
+        _logger.debug("Unable to render line marker icon: %s", exc)
+        return "", 2
+
+
+def _extract_line_marker_spec(sl, sym_op: float = 1.0) -> dict | None:
+    """Extract a MarkerLine, HashedLine, or Arrow symbol layer into a webgis line_marker spec."""
+    ltype = str(sl.layerType() if hasattr(sl, "layerType") else "")
+    props = sl.properties() if hasattr(sl, "properties") else {}
+    spacing_px = _qgis_width_to_px(
+        props.get("interval", 5.0),
+        str(props.get("interval_unit", "MM") or "MM"),
+        min_px=6.0,
+    )
+    offset_px = _signed_qgis_offset_px(props)
+    rotate = str(props.get("rotate", "1") or "1").strip().lower() not in ("0", "false")
+
+    if ltype == "MarkerLine":
+        sub = sl.subSymbol() if hasattr(sl, "subSymbol") else None
+        shape = "circle"
+        size_px = 8.0
+        fill_col = "#000000"
+        stroke_col = "#000000"
+        stroke_w = 1.0
+        opacity = sym_op
+        if sub is not None:
+            try:
+                opacity = round(float(sub.opacity()) * sym_op, 3)
+            except Exception:
+                opacity = sym_op
+            sub_layers = _flatten_enabled_symbol_layers(sub)
+            if sub_layers:
+                s0 = sub_layers[0]
+                s0_props = s0.properties() if hasattr(s0, "properties") else {}
+                raw_name = str(s0_props.get("name", "circle") or "circle").strip().lower()
+                if raw_name in ("line", "vertline"):
+                    shape = "line"
+                else:
+                    shape = _MARKER_NAME_MAP.get(raw_name, "circle")
+                size_px = _qgis_width_to_px(
+                    s0_props.get("size", 2.4),
+                    str(s0_props.get("size_unit", "MM") or "MM"),
+                    min_px=4.0,
+                )
+                fill_col, f_alpha = _read_symbol_layer_color(s0, ("color",), "#000000", "color")
+                stroke_col, s_alpha = _read_symbol_layer_color(s0, ("outline_color", "line_color", "color"), fill_col, "strokeColor")
+                stroke_w = _qgis_width_to_px(
+                    s0_props.get("outline_width", 0.25),
+                    str(s0_props.get("outline_width_unit", "MM") or "MM"),
+                    min_px=0.8,
+                )
+                if shape == "line" and s_alpha > 0.0:
+                    fill_col = stroke_col
+                opacity = round(max(f_alpha if shape != "line" else 0.0, s_alpha) * sym_op, 3)
+        icon_uri, px_ratio = _render_line_marker_icon(sub)
+        return {
+            "kind": "marker",
+            "shape": shape,
+            "size": round(size_px, 2),
+            "spacing": round(spacing_px, 2),
+            "offset": offset_px,
+            "rotate": rotate,
+            "angle": 0.0,
+            "color": fill_col,
+            "stroke_color": stroke_col,
+            "stroke_width": round(stroke_w, 2),
+            "opacity": max(0.0, min(1.0, opacity)),
+            "icon": icon_uri,
+            "pixel_ratio": px_ratio,
+        }
+
+    if ltype == "HashedLine":
+        hash_len = _qgis_width_to_px(
+            props.get("hash_length", 2.5),
+            str(props.get("hash_length_unit", "MM") or "MM"),
+            min_px=4.0,
+        )
+        hash_angle = float(props.get("hash_angle", 0.0) or 0.0)
+        col_hex, col_alpha = _read_symbol_layer_color(sl, ("line_color", "color"), "#0F172A", "color")
+        stroke_w = _qgis_width_to_px(props.get("line_width", 0.26), str(props.get("line_width_unit", "MM") or "MM"), min_px=1.0)
+        sub = sl.subSymbol() if hasattr(sl, "subSymbol") else None
+        if sub is not None:
+            sub_layers = _flatten_enabled_symbol_layers(sub)
+            if sub_layers:
+                s0 = sub_layers[0]
+                s0_props = s0.properties() if hasattr(s0, "properties") else {}
+                col_hex, col_alpha = _read_symbol_layer_color(s0, ("line_color", "color"), col_hex, "color")
+                stroke_w = _qgis_width_to_px(s0_props.get("line_width", 0.26), str(s0_props.get("line_width_unit", "MM") or "MM"), min_px=1.0)
+        return {
+            "kind": "hash",
+            "shape": "line",
+            "size": round(hash_len, 2),
+            "spacing": round(spacing_px, 2),
+            "offset": offset_px,
+            "rotate": rotate,
+            "angle": round(hash_angle, 2),
+            "color": col_hex,
+            "stroke_color": col_hex,
+            "stroke_width": round(stroke_w, 2),
+            "opacity": round(col_alpha * sym_op, 3),
+            "icon": "",
+            "pixel_ratio": 2,
+        }
+
+    if ltype == "Arrow":
+        col_hex, col_alpha = _read_symbol_layer_color(sl, ("color", "line_color"), "#0F172A", "color")
+        w_px = _qgis_width_to_px(props.get("arrow_width", 1.0), str(props.get("arrow_width_unit", "MM") or "MM"), min_px=1.5)
+        head_len = _qgis_width_to_px(props.get("head_length", 2.0), str(props.get("head_length_unit", "MM") or "MM"), min_px=6.0)
+        return {
+            "kind": "arrow",
+            "shape": "arrow",
+            "size": round(head_len, 2),
+            "spacing": 42.0,
+            "offset": offset_px,
+            "rotate": True,
+            "angle": 0.0,
+            "color": col_hex,
+            "stroke_color": col_hex,
+            "stroke_width": 1.2,
+            "opacity": round(col_alpha * sym_op, 3),
+            "icon": "",
+            "pixel_ratio": 2,
+            "shaft_stroke": {
+                "color": col_hex,
+                "opacity": round(col_alpha * sym_op, 3),
+                "width": round(w_px, 2),
+                "dash": None,
+                "cap": "round",
+                "join": "round",
+                "offset": offset_px,
+            },
+        }
+
+    return None
+
+
+def export_raster_to_webgis_png(
+    layer_id: str,
+    out_png_path: str,
+    max_dim: int = 1800,
+) -> tuple[str, list[float] | None, dict]:
+    """Render any QGIS raster layer into a transparent EPSG:3857 PNG with legend metadata."""
+    from qgis.core import QgsMapRendererCustomPainterJob, QgsMapSettings
+
+    layer = QgsProject.instance().mapLayer(layer_id)
+    if not isinstance(layer, QgsRasterLayer) or not layer.isValid():
+        raise ValueError(f"Couche raster introuvable ou invalide : {layer_id}")
+
+    src_crs = layer.crs() if layer.crs().isValid() else QgsCoordinateReferenceSystem("EPSG:4326")
+    crs_4326 = QgsCoordinateReferenceSystem("EPSG:4326")
+    crs_3857 = QgsCoordinateReferenceSystem("EPSG:3857")
+    tx_4326 = QgsCoordinateTransform(src_crs, crs_4326, QgsProject.instance())
+    tx_3857 = QgsCoordinateTransform(src_crs, crs_3857, QgsProject.instance())
+
+    ext_src = layer.extent()
+    ext_wgs = tx_4326.transformBoundingBox(ext_src)
+    ext_merc = tx_3857.transformBoundingBox(ext_src)
+    bounds = [float(ext_wgs.xMinimum()), float(ext_wgs.yMinimum()), float(ext_wgs.xMaximum()), float(ext_wgs.yMaximum())]
+
+    span_x = max(1e-6, float(ext_merc.width()))
+    span_y = max(1e-6, float(ext_merc.height()))
+    if span_x >= span_y:
+        w = int(max(64, min(max_dim, max_dim)))
+        h = int(max(64, min(max_dim, round(w * span_y / span_x))))
+    else:
+        h = int(max(64, min(max_dim, max_dim)))
+        w = int(max(64, min(max_dim, round(h * span_x / span_y))))
+
+    fmt_enum = getattr(QImage, "Format", QImage)
+    argb_premult = getattr(fmt_enum, "Format_ARGB32_Premultiplied")
+    color_enum = getattr(Qt, "GlobalColor", Qt)
+    transparent = getattr(color_enum, "transparent")
+
+    img = QImage(w, h, argb_premult)
+    img.fill(transparent)
+
+    settings = QgsMapSettings()
+    settings.setLayers([layer])
+    settings.setDestinationCrs(crs_3857)
+    settings.setExtent(ext_merc)
+    settings.setOutputSize(QSize(w, h))
+    settings.setBackgroundColor(transparent)
+
+    painter = QPainter(img)
+    job = QgsMapRendererCustomPainterJob(settings, painter)
+    job.renderSynchronously()
+    painter.end()
+
+    Path(out_png_path).parent.mkdir(parents=True, exist_ok=True)
+    if not img.save(out_png_path, "PNG"):
+        raise RuntimeError(f"Échec sauvegarde PNG raster : {out_png_path}")
+
+    style_dict: dict = {"renderer": "raster", "kind": "unique", "classes": []}
+    try:
+        items = []
+        r = layer.renderer()
+        if r is not None and hasattr(r, "legendSymbologyItems"):
+            items = list(r.legendSymbologyItems() or [])
+        if not items and hasattr(layer, "legendSymbologyItems"):
+            items = list(layer.legendSymbologyItems() or [])
+        if items:
+            classes = []
+            for lbl, qcol in items[:24]:
+                if qcol is not None and hasattr(qcol, "name"):
+                    classes.append(
+                        {
+                            "label": str(lbl or ""),
+                            "color": qcol.name(),
+                            "opacity": round(float(qcol.alphaF()), 3),
+                        }
+                    )
+            if classes:
+                style_dict["classes"] = classes
+    except Exception as exc:
+        _logger.debug("Raster legend extraction skipped for %s: %s", layer.name(), exc)
+
+    return out_png_path, bounds, style_dict
+
+
 def _signed_qgis_offset_px(props: dict) -> float:
     """Extract signed QGIS line offset in pixels."""
     try:
@@ -1542,6 +1770,10 @@ def _symbol_to_maplibre_dict(symbol) -> dict:
         "stroke_opacity": 1.0,
         "has_stroke": True,
         "stroke_layers": [],
+        "line_markers": [],
+        "line_wave": False,
+        "wave_wavelength": 14.0,
+        "wave_amplitude": 2.2,
         "line_dash": None,
         "line_cap": "round",
         "line_join": "round",
@@ -1571,6 +1803,23 @@ def _symbol_to_maplibre_dict(symbol) -> dict:
 
     enabled_layers = _flatten_enabled_symbol_layers(symbol)
 
+    # Detect GeometryGenerator wavy lines before flattening removed the generator wrapper
+    try:
+        raw_cnt = int(symbol.symbolLayerCount()) if hasattr(symbol, "symbolLayerCount") else 0
+        for r_idx in range(raw_cnt):
+            r_sl = symbol.symbolLayer(r_idx)
+            if r_sl is None or (hasattr(r_sl, "enabled") and not r_sl.enabled()):
+                continue
+            if str(r_sl.layerType() if hasattr(r_sl, "layerType") else "") == "GeometryGenerator":
+                r_props = r_sl.properties() if hasattr(r_sl, "properties") else {}
+                mod_txt = str(r_props.get("geometryModifier", "") or "").lower()
+                if "wave" in mod_txt:
+                    defaults["line_wave"] = True
+                    defaults["wave_wavelength"] = 14.0
+                    defaults["wave_amplitude"] = 2.4
+    except Exception as exc:
+        _logger.debug("Unable to inspect GeometryGenerator modifiers: %s", exc)
+
     try:
         is_line = isinstance(symbol, QgsLineSymbol)
         is_marker = isinstance(symbol, QgsMarkerSymbol)
@@ -1598,11 +1847,21 @@ def _symbol_to_maplibre_dict(symbol) -> dict:
         defaults["stroke_opacity"] = round(base_alpha * sym_op, 3)
 
         stroke_layers: list[dict] = []
+        line_markers: list[dict] = []
         best_stroke = None
         for sl in enabled_layers:
             ltype = str(sl.layerType() if hasattr(sl, "layerType") else "")
             props = sl.properties() if hasattr(sl, "properties") else {}
-            if ltype in ("SimpleLine", "MarkerLine", "HashedLine") or not enabled_layers:
+            if ltype in ("MarkerLine", "HashedLine", "Arrow"):
+                lm_spec = _extract_line_marker_spec(sl, sym_op)
+                if lm_spec is not None:
+                    if lm_spec.get("kind") == "arrow" and isinstance(lm_spec.get("shaft_stroke"), dict):
+                        sh = lm_spec.pop("shaft_stroke")
+                        stroke_layers.append(sh)
+                        best_stroke = (sh["color"], sh["opacity"], sh["width"], sh["dash"], sh["cap"], sh["join"])
+                    line_markers.append(lm_spec)
+                continue
+            if ltype == "SimpleLine" or not enabled_layers:
                 ln_style = str(props.get("line_style", "solid") or "solid").strip().lower()
                 if ln_style == "no":
                     continue
@@ -1619,8 +1878,6 @@ def _symbol_to_maplibre_dict(symbol) -> dict:
                     props.get("customdash", ""),
                     stroke_width_px=w_px,
                 )
-                if ltype == "MarkerLine" and dash is None:
-                    dash = [1.5, 2.5]
                 eff_op = round(col_alpha * sym_op, 3)
                 if eff_op > 0.0 and w_px > 0.0:
                     stroke_layers.append(
@@ -1637,6 +1894,7 @@ def _symbol_to_maplibre_dict(symbol) -> dict:
                     best_stroke = (col_hex, col_alpha, w_px, dash, cap, join)
 
         defaults["stroke_layers"] = stroke_layers
+        defaults["line_markers"] = line_markers
         if best_stroke is not None:
             col_hex, col_alpha, w_px, dash, cap, join = best_stroke
             defaults["stroke_color"] = col_hex
@@ -1647,6 +1905,13 @@ def _symbol_to_maplibre_dict(symbol) -> dict:
             defaults["line_cap"] = cap
             defaults["line_join"] = join
             defaults["has_stroke"] = defaults["stroke_opacity"] > 0.0 and w_px > 0.0
+        elif line_markers:
+            lm0 = line_markers[0]
+            defaults["stroke_color"] = lm0.get("stroke_color") or lm0.get("color") or base_hex
+            defaults["fill_color"] = defaults["stroke_color"]
+            defaults["stroke_opacity"] = float(lm0.get("opacity", 1.0))
+            defaults["stroke_width"] = 0.0
+            defaults["has_stroke"] = True
         elif enabled_layers:
             # All line layers had line_style == "no"
             defaults["has_stroke"] = False
@@ -1886,36 +2151,19 @@ def _symbol_to_maplibre_dict(symbol) -> dict:
             if not fill_color_explicit:
                 defaults["fill_color"] = pat_hex
 
-        elif ltype in ("MarkerLine", "HashedLine"):
-            ln_hex, ln_alpha = _read_symbol_layer_color(sl, ("line_color", "color"), defaults["stroke_color"], "color")
-            try:
-                sub = sl.subSymbol() if hasattr(sl, "subSymbol") else None
-                if sub is not None and sub.color().isValid():
-                    ln_hex = sub.color().name()
-                    ln_alpha = round(float(sub.color().alphaF()), 3)
-            except Exception as exc:
-                _logger.debug("Unable to read %s subSymbol: %s", ltype, exc)
-            if ln_alpha > 0.0:
-                eff_op = round(ln_alpha * sym_op, 3)
-                eff_w = max(1.5, defaults["stroke_width"])
-                dash = [1.5, 2.5] if ltype == "MarkerLine" else defaults["line_dash"]
-                poly_stroke_layers.append(
-                    {
-                        "color": ln_hex,
-                        "opacity": eff_op,
-                        "width": eff_w,
-                        "dash": dash,
-                        "cap": defaults["line_cap"],
-                        "join": defaults["line_join"],
-                        "offset": 0.0,
-                    }
-                )
+        elif ltype in ("MarkerLine", "HashedLine", "Arrow"):
+            lm_spec = _extract_line_marker_spec(sl, sym_op)
+            if lm_spec is not None:
+                if lm_spec.get("kind") == "arrow" and isinstance(lm_spec.get("shaft_stroke"), dict):
+                    sh = lm_spec.pop("shaft_stroke")
+                    poly_stroke_layers.append(sh)
+                    defaults["has_stroke"] = True
+                    defaults["stroke_color"] = sh["color"]
+                    defaults["stroke_opacity"] = sh["opacity"]
+                    defaults["stroke_width"] = sh["width"]
+                    stroke_color_explicit = True
+                defaults["line_markers"].append(lm_spec)
                 defaults["has_stroke"] = True
-                defaults["stroke_color"] = ln_hex
-                defaults["stroke_opacity"] = eff_op
-                defaults["stroke_width"] = eff_w
-                if dash is not None:
-                    defaults["line_dash"] = dash
                 stroke_color_explicit = True
 
         else:

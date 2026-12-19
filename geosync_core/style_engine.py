@@ -549,7 +549,78 @@ class StyleEngine:
         self._scale_graphic_size(graphic, 1.0, default_size=10.0)
 
     def _sanitize_sld_strokes(self, root: ET.Element) -> None:
-        """Normalize stroke-dasharray/stroke-width and drop empty Rules lacking symbolizers."""
+        """Normalize stroke-dasharray/stroke-width, convert GraphicStroke Gap, and drop empty Rules."""
+        line_only_marks = {
+            "shape://vertline",
+            "shape://horline",
+            "shape://slash",
+            "shape://backslash",
+            "shape://plus",
+            "shape://times",
+        }
+        # Normalize GraphicStroke <Gap>/<InitialGap> into GeoServer stroke-dasharray and strip stray <Fill>
+        for stroke in root.iter():
+            if self._local_tag(stroke.tag) != "Stroke":
+                continue
+            gs = next((ch for ch in list(stroke) if self._local_tag(ch.tag) == "GraphicStroke"), None)
+            if gs is None:
+                continue
+            ns = stroke.tag.split("}", 1)[0][1:] if "}" in stroke.tag else _NS_SE
+            p_tag = f"{{{ns}}}SvgParameter" if ns == _NS_SE else f"{{{ns}}}CssParameter"
+
+            gap_val: float | None = None
+            for child in list(gs):
+                lt = self._local_tag(child.tag)
+                if lt in ("Gap", "InitialGap"):
+                    if lt == "Gap":
+                        raw_txt = (child.text or "").strip()
+                        if not raw_txt:
+                            for sub in child.iter():
+                                if sub.text and sub.text.strip():
+                                    raw_txt = sub.text.strip()
+                                    break
+                        try:
+                            gap_val = float(raw_txt)
+                        except (TypeError, ValueError):
+                            gap_val = None
+                    gs.remove(child)
+
+            wkn_val = ""
+            size_val = 6.0
+            for el in gs.iter():
+                lt = self._local_tag(el.tag)
+                if lt == "WellKnownName" and el.text:
+                    wkn_val = el.text.strip().lower()
+                elif lt == "Size" and el.text:
+                    try:
+                        size_val = max(1.0, float(el.text.strip()))
+                    except (TypeError, ValueError):
+                        size_val = 6.0
+
+            if wkn_val in line_only_marks:
+                for mark in gs.iter():
+                    if self._local_tag(mark.tag) != "Mark":
+                        continue
+                    for ch in list(mark):
+                        if self._local_tag(ch.tag) == "Fill":
+                            mark.remove(ch)
+
+            if gap_val is not None and gap_val > 0.0:
+                existing_dash = next(
+                    (
+                        ch
+                        for ch in list(stroke)
+                        if self._local_tag(ch.tag) in ("SvgParameter", "CssParameter")
+                        and ch.attrib.get("name") == "stroke-dasharray"
+                    ),
+                    None,
+                )
+                if existing_dash is None:
+                    dash_on = 2.0 if wkn_val in ("shape://vertline", "shape://horline") else max(2.0, round(size_val, 2))
+                    dash_gap = max(1.0, round(gap_val, 2))
+                    dash_el = ET.SubElement(stroke, p_tag, {"name": "stroke-dasharray"})
+                    dash_el.text = f"{dash_on:g} {dash_gap:g}"
+
         for elem in root.iter():
             tag = self._local_tag(elem.tag)
             if tag in ("SvgParameter", "CssParameter"):
